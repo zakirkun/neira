@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { HealthController } from './health/health.controller';
+import { GatewayMetricsService } from './metrics/metrics.service';
+import { MetricsInterceptor } from './metrics/metrics.interceptor';
+import { MetricsController } from './metrics/metrics.controller';
 import { RealtimeGateway } from './ws/realtime.gateway';
 import { GatewayRedisService } from './common/redis.service';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
@@ -29,6 +32,7 @@ import {
 @Module({
   controllers: [
     HealthController,
+    MetricsController,
     AuthGatewayController,
     UsersGatewayController,
     ContactsGatewayController,
@@ -46,11 +50,16 @@ import {
   ],
   providers: [
     GatewayRedisService,
+    GatewayMetricsService,
     DownstreamClientService,
     MediaProxyService,
     RealtimeGateway,
     AdminInternalGuard,
     ClientBootTokenGuard,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MetricsInterceptor,
+    },
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

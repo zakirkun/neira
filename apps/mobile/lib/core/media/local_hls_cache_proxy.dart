@@ -216,9 +216,10 @@ class LocalHlsCacheProxy {
     );
   }
 
-  /// Proactively prefetches master.m3u8 -> first variant (480p fast-start) -> init.mp4 + first 2 segments (4s).
-  Future<void> prefetchNextVideo(Uri masterUri) async {
+  /// Proactively prefetches master.m3u8 -> first variant (480p fast-start) -> init.mp4 + first [maxSegments] segments.
+  Future<void> prefetchNextVideo(Uri masterUri, {int maxSegments = 2}) async {
     cancelPrefetch();
+    if (maxSegments <= 0) return;
     final cancelToken = CancelToken();
     _prefetchCancelToken = cancelToken;
 
@@ -242,7 +243,7 @@ class LocalHlsCacheProxy {
       final mediaTargets = extractPrefetchTargets(
         playlistContent: variantText,
         playlistUri: firstVariantUri,
-        maxSegments: 2,
+        maxSegments: maxSegments,
       );
 
       for (final targetUri in mediaTargets) {

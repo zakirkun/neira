@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/media/video_player_pool_manager.dart';
 import '../../../core/theme/neira_theme.dart';
 import '../../auth/presentation/auth_controller.dart';
 
@@ -73,6 +74,24 @@ class ProfileScreen extends ConsumerWidget {
                   onPressed: () => context.push('/security'),
                   icon: const Icon(Icons.verified_user_rounded),
                   label: const Text('Security · 2FA & Passkeys'),
+                ),
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  key: const Key('profile_clear_cache_btn'),
+                  onPressed: () async {
+                    final pool = ref.read(videoPlayerPoolProvider);
+                    await pool.clearVideoCache();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Offline HLS video cache cleared.'),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+                  label: Text(
+                    'Clear Video Cache (${(ref.watch(videoPlayerPoolProvider).cachedMediaBytes / (1024 * 1024)).toStringAsFixed(1)} MB)',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 if (user == null) ...[

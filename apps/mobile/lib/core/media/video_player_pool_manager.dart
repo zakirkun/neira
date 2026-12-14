@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'local_hls_cache_proxy.dart';
+import 'playback_performance_monitor.dart';
 
 /// Sliding-window slot allocation model for Neira's strict 3-player `media_kit` pool.
 ///
@@ -101,10 +102,13 @@ class VideoPlayerPoolManager extends ChangeNotifier with WidgetsBindingObserver 
   final VideoPlayerPoolPlanner planner;
   final bool enableNativePlayback;
   final Duration swipeDebounceDuration;
+  final PlaybackPerformanceMonitor performanceMonitor =
+      PlaybackPerformanceMonitor();
 
   final Map<int, ManagedPlayerSlot> _slots = {};
   LocalHlsCacheProxy? _proxy;
   Timer? _debounceTimer;
+  DateTime? _lastSwipeStartedAt;
   int _activeIndex = 0;
   bool _isPausedByUser = false;
   double _playbackRate = 1.0;
@@ -115,6 +119,21 @@ class VideoPlayerPoolManager extends ChangeNotifier with WidgetsBindingObserver 
   bool get isPausedByUser => _isPausedByUser;
   double get playbackRate => _playbackRate;
   int get allocatedPlayerCount => _slots.length;
+  int get cachedMediaBytes => _proxy?.cachedBytes ?? 0;
+
+  void setNetworkQuality(NetworkQualityTier tier) {
+    performanceMonitor.setNetworkTier(tier);
+    if (!performanceMonitor.prefetchPolicy.prefetchEnabled) {
+      _proxy?.cancelPrefetch();
+    }
+    notifyListeners();
+  }
+
+  Future<void> clearVideoCache() async {
+    _proxy?.cancelPrefetch();
+    await _proxy?.clearCache();
+    notifyListeners();
+  }
 
   Future<void> ensureInitialized() async {
     if (_initialized || !enableNativePlayback || _disposed) return;
@@ -142,6 +161,14 @@ class VideoPlayerPoolManager extends ChangeNotifier with WidgetsBindingObserver 
       controller.rect.addListener(() {
         if (controller.rect.value != null && !slot.firstFrameRendered.value) {
           slot.firstFrameRendered.value = true;
+          if (slot.boundFeedIndex == _activeIndex && _lastSwipeStartedAt != null) {
+            final elapsedMs = DateTime.now()
+                .difference(_lastSwipeStartedAt!)
+                .inMicroseconds /
+                1000.0;
+            performanceMonitor.recordSwipeTtff(elapsedMs);
+            _lastSwipeStartedAt = null;
+          }
         }
       });
 
@@ -163,6 +190,7 @@ class VideoPlayerPoolManager extends ChangeNotifier with WidgetsBindingObserver 
     required List<String?> hlsUrls,
   }) {
     _activeIndex = index;
+    _lastSwipeStartedAt = DateTime.now();
     _isPausedByUser = false;
     _playbackRate = 1.0;
 
@@ -219,11 +247,17 @@ class VideoPlayerPoolManager extends ChangeNotifier with WidgetsBindingObserver 
       }
     }
 
-    // Proactively prefetch N+1 manifest + init.mp4 + first 2 CMAF segments (4s)
-    if (index + 1 < hlsUrls.length) {
+    // Proactively prefetch N+1 manifest + init.mp4 + CMAF segments when network policy allows
+    final policy = performanceMonitor.prefetchPolicy;
+    if (policy.prefetchEnabled && index + 1 < hlsUrls.length) {
       final nextRaw = hlsUrls[index + 1];
       if (nextRaw != null && nextRaw.isNotEmpty) {
-        unawaited(_proxy?.prefetchNextVideo(Uri.parse(nextRaw)));
+        unawaited(
+          _proxy?.prefetchNextVideo(
+            Uri.parse(nextRaw),
+            maxSegments: policy.prefetchSegmentCount,
+          ),
+        );
       }
     }
 
@@ -274,7 +308,9 @@ class VideoPlayerPoolManager extends ChangeNotifier with WidgetsBindingObserver 
 
   @override
   void didHaveMemoryPressure() {
+    performanceMonitor.recordMemoryEviction();
     _proxy?.cancelPrefetch();
+    PaintingBinding.instance.imageCache.clear();
     for (final slot in _slots.values) {
       if (slot.boundFeedIndex != _activeIndex) {
         slot.boundFeedIndex = null;

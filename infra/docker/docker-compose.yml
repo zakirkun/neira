@@ -301,12 +301,55 @@ services:
     networks:
       - neira-net
 
+  # ===========================================================================
+  # Observability & Monitoring Stack (Prometheus + Grafana)
+  # Start with: docker compose --profile monitoring up -d
+  # ===========================================================================
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v2.55.1
+    container_name: neira-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=15d"
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - neira_prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - neira-net
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana-oss:11.3.0
+    container_name: neira-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-neira}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-neira_ops_grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - neira_grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    ports:
+      - "${GRAFANA_PORT:-3005}:3000"
+    networks:
+      - neira-net
+
 volumes:
   neira_pg_data:
   neira_redis_data:
   neira_rmq_data:
   neira_minio_data:
   neira_wa_sessions:
+  neira_prometheus_data:
+  neira_grafana_data:
 
 networks:
   neira-net:

@@ -6,15 +6,17 @@ import {
   GlobalExceptionFilter,
 } from '@neira/common';
 import { AppModule } from './app.module';
+import { securityHeadersMiddleware } from './common/security-headers.middleware';
 
 async function bootstrap() {
   const logger = createServiceLogger('gateway-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
 
   app.setGlobalPrefix('api/v1', {
-    exclude: ['health/live', 'health/ready', 'media/*path', 'assets/*path'],
+    exclude: ['health/live', 'health/ready', 'metrics', 'media/*path', 'assets/*path'],
   });
   app.enableCors({ origin: true, credentials: true });
+  app.use(securityHeadersMiddleware);
   app.use(correlationIdMiddleware);
   app.useGlobalFilters(new GlobalExceptionFilter(logger));
   app.enableShutdownHooks();

@@ -1,0 +1,38 @@
+groups:
+  - name: neira-slo-alerts
+    rules:
+      - alert: NeiraGatewayHigh5xxErrorRate
+        expr: |
+          (
+            sum(rate(neira_http_requests_total{status_class="5xx"}[5m]))
+            /
+            clamp_min(sum(rate(neira_http_requests_total[5m])), 1)
+          ) > 0.01
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Neira API Gateway 5xx error rate exceeded 1%"
+          description: "More than 1% of gateway HTTP requests returned 5xx over the past 5 minutes."
+
+      - alert: NeiraGatewayHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(neira_http_request_duration_ms_bucket[5m])) by (le)
+          ) > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Neira API Gateway p95 latency exceeded 500ms"
+          description: "p95 gateway latency breached the 500ms SLO threshold."
+
+      - alert: NeiraGatewayHighMemoryRss
+        expr: neira_process_resident_memory_bytes > 536870912
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Neira Gateway RSS memory exceeded 512MB"
+          description: "Check active media streams and WebSocket room growth."
