@@ -16,4 +16,9 @@ class EnvConfig {
     'NEIRA_MEDIA_BASE_URL',
     defaultValue: 'http://10.0.2.2:8080/media',
   );
+
+  static const String googleServerClientId = String.fromEnvironment(
+    'NEIRA_GOOGLE_SERVER_CLIENT_ID',
+    defaultValue: '',
+  );
 }

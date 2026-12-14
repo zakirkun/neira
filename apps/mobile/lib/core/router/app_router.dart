@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auth/domain/auth_models.dart';
 import '../../features/auth/presentation/login_screen.dart';
+import '../../features/auth/presentation/onboarding_wizard_screen.dart';
+import '../../features/contacts/presentation/find_contacts_screen.dart';
 import '../../features/creator_studio/presentation/creator_studio_screen.dart';
 import '../../features/discovery/domain/place_models.dart';
 import '../../features/discovery/presentation/place_detail_screen.dart';
@@ -21,6 +24,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/onboarding',
+        builder: (context, state) => OnboardingWizardScreen(
+          initialGooglePrefill: state.extra is GooglePrefillProfile
+              ? state.extra as GooglePrefillProfile
+              : null,
+        ),
+      ),
+      GoRoute(
+        path: '/contacts/find',
+        builder: (context, state) => const FindContactsScreen(),
       ),
       GoRoute(
         path: '/search',

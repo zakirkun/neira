@@ -9,6 +9,44 @@ export class AuthGatewayController {
   constructor(private readonly downstream: DownstreamClientService) {}
 
   @Public()
+  @RateLimit({ limit: 5, windowSec: 60 })
+  @Post('otp/request')
+  requestOtp(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/otp/request',
+      method: 'POST',
+      body,
+      timeoutMs: 12000,
+    });
+  }
+
+  @Public()
+  @RateLimit({ limit: 15, windowSec: 60 })
+  @Post('otp/verify')
+  verifyOtp(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/otp/verify',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @RateLimit({ limit: 20, windowSec: 60 })
+  @Post('google')
+  googleLogin(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/google',
+      method: 'POST',
+      body,
+      timeoutMs: 10000,
+    });
+  }
+
+  @Public()
   @RateLimit({ limit: 15, windowSec: 60 })
   @Post('register')
   register(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {

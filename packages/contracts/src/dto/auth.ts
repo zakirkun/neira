@@ -1,22 +1,69 @@
 export type UserStatus = 'ACTIVE' | 'SUSPENDED' | 'BANNED' | 'DELETED';
 export type DmPrivacy = 'EVERYONE' | 'MUTUALS' | 'NONE';
 
+export interface RequestOtpRequestDto {
+  phone: string;
+  purpose?: 'REGISTER' | 'PHONE_VERIFY';
+}
+
+export interface RequestOtpResponseDto {
+  phone: string;
+  expiresInSec: number;
+  resendAfterSec: number;
+  channel: 'WHATSAPP';
+}
+
+export interface VerifyOtpRequestDto {
+  phone: string;
+  code: string;
+  purpose?: 'REGISTER' | 'PHONE_VERIFY';
+}
+
+export interface VerifyOtpResponseDto {
+  phone: string;
+  verified: true;
+  otpVerificationToken: string;
+  expiresInSec: number;
+}
+
 export interface RegisterRequestDto {
   username: string;
-  email: string;
+  phone: string; // Required E.164 phone number verified via WhatsApp OTP
+  otpVerificationToken: string;
+  email?: string;
   password: string;
   displayName: string;
+  avatarUrl?: string;
+  googleSignupToken?: string;
   deviceId?: string;
   deviceName?: string;
   platform?: 'IOS' | 'ANDROID' | 'WEB';
 }
 
 export interface LoginRequestDto {
-  identifier: string; // email or username
+  identifier: string; // email, username, or E.164 phone
   password: string;
   deviceId?: string;
   deviceName?: string;
   platform?: 'IOS' | 'ANDROID' | 'WEB';
+}
+
+export interface GoogleLoginRequestDto {
+  idToken: string;
+  deviceId?: string;
+  deviceName?: string;
+  platform?: 'IOS' | 'ANDROID' | 'WEB';
+}
+
+export interface GoogleAuthResponseDto {
+  isNewUser: boolean;
+  auth?: AuthResponseDto;
+  googleProfile?: {
+    email: string;
+    displayName: string;
+    avatarUrl: string | null;
+    googleSignupToken: string;
+  };
 }
 
 export interface RefreshTokenRequestDto {
@@ -27,10 +74,27 @@ export interface LogoutRequestDto {
   refreshToken?: string;
 }
 
+export interface ContactMatchRequestDto {
+  phoneHashes?: string[];
+  phones?: string[];
+  defaultCountryCode?: string;
+}
+
+export interface MatchedContactUserDto {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isVerified: boolean;
+  isFollowing: boolean;
+  phoneHash: string;
+}
+
 export interface UserProfileDto {
   id: string;
   username: string;
   displayName: string;
+  phone?: string | null;
   bio: string | null;
   avatarUrl: string | null;
   avatarThumbhash: string | null;

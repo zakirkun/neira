@@ -4,10 +4,13 @@ import { HealthController } from './health/health.controller';
 import { RealtimeGateway } from './ws/realtime.gateway';
 import { GatewayRedisService } from './common/redis.service';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { AdminInternalGuard } from './auth/admin-internal.guard';
 import { RateLimitGuard } from './rate-limit/rate-limit.guard';
 import { DownstreamClientService } from './proxy/downstream-client.service';
 import { AuthGatewayController } from './routes/auth.controller';
 import { UsersGatewayController } from './routes/users.controller';
+import { ContactsGatewayController } from './routes/contacts.controller';
+import { AdminWhatsAppGatewayController } from './routes/admin-whatsapp.controller';
 import { VideosFeedGatewayController } from './routes/videos-feed.controller';
 import { SoundsGatewayController } from './routes/sounds.controller';
 import { EngagementGatewayController } from './routes/engagement.controller';
@@ -26,6 +29,8 @@ import {
     HealthController,
     AuthGatewayController,
     UsersGatewayController,
+    ContactsGatewayController,
+    AdminWhatsAppGatewayController,
     VideosFeedGatewayController,
     SoundsGatewayController,
     EngagementGatewayController,
@@ -41,6 +46,7 @@ import {
     DownstreamClientService,
     MediaProxyService,
     RealtimeGateway,
+    AdminInternalGuard,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

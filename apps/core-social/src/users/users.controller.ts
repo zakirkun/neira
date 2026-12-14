@@ -10,15 +10,34 @@ import {
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { ApiResponse, UserProfileDto } from '@neira/contracts';
+import type { ApiResponse, MatchedContactUserDto, UserProfileDto } from '@neira/contracts';
 import type { RequestWithCorrelation } from '@neira/common';
 import { UsersService } from './users.service';
+import { ContactsService } from './contacts.service';
 
-@Controller('internal/users')
+@Controller('internal')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly contactsService: ContactsService,
+  ) {}
 
-  @Get('me')
+  @Post('contacts/match')
+  async matchContacts(
+    @Headers('x-user-id') userId: string | undefined,
+    @Body() body: unknown,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<MatchedContactUserDto[]>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const data = await this.contactsService.matchContacts(userId, body);
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Get('users/me')
   async getMe(
     @Headers('x-user-id') userId: string | undefined,
     @Req() req: RequestWithCorrelation,
@@ -32,7 +51,7 @@ export class UsersController {
     };
   }
 
-  @Patch('me')
+  @Patch('users/me')
   async updateMe(
     @Headers('x-user-id') userId: string | undefined,
     @Body() body: unknown,
@@ -47,7 +66,7 @@ export class UsersController {
     };
   }
 
-  @Get(':username')
+  @Get('users/:username')
   async getByUsername(
     @Param('username') username: string,
     @Headers('x-user-id') viewerId: string | undefined,
@@ -61,7 +80,7 @@ export class UsersController {
     };
   }
 
-  @Post(':id/follow')
+  @Post('users/:id/follow')
   async follow(
     @Param('id') targetId: string,
     @Headers('x-user-id') userId: string | undefined,
@@ -76,7 +95,7 @@ export class UsersController {
     };
   }
 
-  @Delete(':id/follow')
+  @Delete('users/:id/follow')
   async unfollow(
     @Param('id') targetId: string,
     @Headers('x-user-id') userId: string | undefined,

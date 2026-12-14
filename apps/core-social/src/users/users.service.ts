@@ -51,6 +51,7 @@ export class UsersService {
       .set({
         ...(dto.displayName !== undefined ? { displayName: dto.displayName } : {}),
         ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
+        ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
         ...(dto.isPrivate !== undefined ? { isPrivate: dto.isPrivate } : {}),
         ...(dto.dmPrivacy !== undefined ? { dmPrivacy: dto.dmPrivacy } : {}),
         updatedAt: new Date(),

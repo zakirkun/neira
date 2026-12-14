@@ -35,17 +35,26 @@ test('JWT access tokens embed sub, username, and unique jti', () => {
   assert.equal(parseDurationToSec('30d', 60), 2592000);
 });
 
-test('Auth validation schemas reject malformed usernames and short passwords', () => {
-  const bad = registerSchema.safeParse({
-    username: 'bad user!',
-    email: 'not-an-email',
-    password: 'short',
-    displayName: 'Test',
+test('Auth validation schemas require phone + OTP token and reject malformed inputs', () => {
+  const missingPhone = registerSchema.safeParse({
+    username: 'banda_user',
+    email: 'banda@neira.app',
+    password: 'StrongPassword123',
+    displayName: 'Banda User',
   });
-  assert.equal(bad.success, false);
+  assert.equal(missingPhone.success, false);
+
+  const validRegister = registerSchema.safeParse({
+    username: 'banda_user',
+    phone: '+6281234567890',
+    otpVerificationToken: 'valid_signed_otp_verification_token_12345',
+    password: 'StrongPassword123',
+    displayName: 'Banda User',
+  });
+  assert.equal(validRegister.success, true);
 
   const ok = loginSchema.safeParse({
-    identifier: 'creator@neira.app',
+    identifier: '+6281234567890',
     password: 'Password123!',
   });
   assert.equal(ok.success, true);

@@ -4,7 +4,7 @@ import { CORRELATION_ID_HEADER } from '@neira/common';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 
 export interface ForwardOptions {
-  target: 'core-social' | 'admin-rbac';
+  target: 'core-social' | 'admin-rbac' | 'whatsapp';
   path: string;
   method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
@@ -17,6 +17,7 @@ export class DownstreamClientService {
   private readonly baseUrls = {
     'core-social': (process.env.CORE_SOCIAL_URL ?? 'http://localhost:3001').replace(/\/$/, ''),
     'admin-rbac': (process.env.ADMIN_RBAC_URL ?? 'http://localhost:3002').replace(/\/$/, ''),
+    whatsapp: (process.env.WHATSAPP_SERVICE_URL ?? 'http://localhost:3003').replace(/\/$/, ''),
   };
 
   async forward(

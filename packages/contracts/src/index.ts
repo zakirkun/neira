@@ -6,6 +6,7 @@ export * from './dto/discovery.js';
 export * from './dto/places.js';
 export * from './dto/dm.js';
 export * from './dto/remix.js';
+export * from './dto/whatsapp.js';
 export * from './events/rabbitmq.js';
 export * from './media/constants.js';
 export * from './rbac/permissions.js';

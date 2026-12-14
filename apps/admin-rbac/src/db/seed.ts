@@ -65,13 +65,16 @@ const SEED_ROLES: Array<{
   {
     code: 'media_ops',
     name: 'Media Ops',
-    description: 'FFmpeg transcoding pipeline monitor and job retries',
+    description: 'FFmpeg transcoding pipeline monitor, WhatsApp OTP gateway, and job retries',
     isSystem: false,
     permissionCodes: [
       PERMISSIONS.DASHBOARD_OVERVIEW_READ,
       PERMISSIONS.OPS_TRANSCODE_READ,
       PERMISSIONS.OPS_TRANSCODE_RETRY,
       PERMISSIONS.OPS_HEALTH_READ,
+      PERMISSIONS.WHATSAPP_SESSION_READ,
+      PERMISSIONS.WHATSAPP_SESSION_MANAGE,
+      PERMISSIONS.WHATSAPP_MESSAGE_SEND,
     ],
   },
 ];

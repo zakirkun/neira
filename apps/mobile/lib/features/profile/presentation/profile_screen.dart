@@ -1,29 +1,87 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
-class ProfileScreen extends StatelessWidget {
+import '../../../core/theme/neira_theme.dart';
+import '../../auth/presentation/auth_controller.dart';
+
+class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authControllerProvider);
+    final user = auth.user;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(user != null ? '@${user.username}' : 'Creator Profile'),
+        actions: [
+          IconButton(
+            tooltip: 'Find Friends from Contacts',
+            icon: const Icon(Icons.person_add_alt_1_rounded),
+            onPressed: () => context.push('/contacts/find'),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.person_outline_rounded, size: 56),
-                SizedBox(height: 16),
-                Text(
-                  'Creator Profile',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                CircleAvatar(
+                  radius: 40,
+                  backgroundColor: NeiraTheme.oceanTeal.withValues(alpha: 0.18),
+                  child: const Icon(
+                    Icons.person_outline_rounded,
+                    size: 44,
+                    color: NeiraTheme.oceanTeal,
+                  ),
                 ),
-                SizedBox(height: 8),
+                const SizedBox(height: 16),
                 Text(
-                  'Videos, Liked clips, Bookmark collections, and Saved Sounds.',
+                  user?.displayName ?? 'Creator Profile',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  user != null
+                      ? '@${user.username}${user.phone != null ? ' · ${user.phone}' : ''}'
+                      : 'Videos, Liked clips, Bookmark collections, and Saved Sounds.',
                   textAlign: TextAlign.center,
+                  style: const TextStyle(color: NeiraTheme.mutedSlate),
                 ),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: () => context.push('/contacts/find'),
+                  icon: const Icon(Icons.contacts_rounded),
+                  label: const Text('Find Friends from Contacts'),
+                ),
+                const SizedBox(height: 12),
+                if (user == null) ...[
+                  OutlinedButton.icon(
+                    onPressed: () => context.go('/onboarding'),
+                    icon: const Icon(Icons.chat_rounded),
+                    label: const Text('Register with WhatsApp OTP'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => context.go('/login'),
+                    child: const Text('Sign In / Continue with Google'),
+                  ),
+                ] else ...[
+                  TextButton.icon(
+                    onPressed: () =>
+                        ref.read(authControllerProvider.notifier).logout(),
+                    icon: const Icon(Icons.logout_rounded),
+                    label: const Text('Sign Out'),
+                  ),
+                ],
               ],
             ),
           ),

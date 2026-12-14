@@ -12,6 +12,7 @@
     "dev:core-social": "pnpm --filter @neira/core-social dev",
     "dev:media-worker": "pnpm --filter @neira/media-worker dev",
     "dev:admin-rbac": "pnpm --filter @neira/admin-rbac dev",
+    "dev:whatsapp": "pnpm --filter @neira/whatsapp-service dev",
     "dev:admin-web": "pnpm --filter @neira/admin-web dev",
     "db:social:generate": "pnpm --filter @neira/core-social db:generate",
     "db:social:push": "pnpm --filter @neira/core-social db:push",

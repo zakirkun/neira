@@ -55,6 +55,9 @@ dependencies:
   camerawesome: ^2.5.0
   ffmpeg_kit_flutter_new: ^5.0.0
   pro_video_editor: ^2.61.0
+  google_sign_in: ^7.2.0
+  flutter_contacts: ^2.6.4
+  permission_handler: ^13.1.1
 
 dev_dependencies:
   flutter_test:

@@ -9,6 +9,7 @@ import {
   PanelLeft,
   ScrollText,
   ShieldAlert,
+  Smartphone,
   Users,
 } from '@lucide/svelte';
 
@@ -25,6 +26,7 @@ export const ICON_REGISTRY: Record<string, IconComponent> = {
   'key-round': KeyRound as IconComponent,
   'panel-left': PanelLeft as IconComponent,
   'scroll-text': ScrollText as IconComponent,
+  smartphone: Smartphone as IconComponent,
 };
 
 export function getLucideIcon(key: string): IconComponent {

@@ -4,6 +4,7 @@ packages:
   - "apps/core-social"
   - "apps/media-worker"
   - "apps/admin-rbac"
+  - "apps/whatsapp-service"
   - "apps/admin-web"
 
 onlyBuiltDependencies:

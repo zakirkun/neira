@@ -10,8 +10,8 @@
 
 | Layer | Technology Choices |
 | :--- | :--- |
-| **Backend (Lean 4-Service Split)** | NestJS (TypeScript), PostgreSQL 16 + PostGIS, Drizzle ORM, Redis 7, RabbitMQ 3.13, Private MinIO (S3-compatible), FFmpeg (CMAF/fMP4 HLS), Docker Compose, Nginx |
-| **Mobile App (iOS & Android)** | Flutter, Riverpod v3, GoRouter, Dio (silent JWT refresh), Freezed, Drift (SQLite), `media_kit` (3-player recycled pool + loopback HLS LRU cache proxy), ThumbHash, `camerawesome`, `ffmpeg_kit_flutter_new`, `pro_video_editor` |
+| **Backend (Microservices)** | NestJS (TypeScript), PostgreSQL 16 + PostGIS, Drizzle ORM, Redis 7, RabbitMQ 3.13, Private MinIO (S3-compatible), FFmpeg (CMAF/fMP4 HLS), Baileys WhatsApp API (`whatsapp-service`), Docker Compose, Nginx |
+| **Mobile App (iOS & Android)** | Flutter, Riverpod v3, GoRouter, Dio (silent JWT refresh), Freezed, Drift (SQLite), `media_kit` (3-player recycled pool + loopback HLS LRU cache proxy), ThumbHash, `camerawesome`, `ffmpeg_kit_flutter_new`, `pro_video_editor`, `google_sign_in`, `flutter_contacts` |
 | **Internal Admin Dashboard** | SvelteKit 5 (Runes), Tailwind CSS v4, `@lucide/svelte`, Dynamic DB-driven RBAC Roles, Permissions & Hierarchical Menus |
 
 ---
@@ -62,7 +62,7 @@ Choose **Mode A** for fast hot-reload backend/web development, or **Mode B** to 
    pnpm --filter @neira/admin-rbac db:seed
    ```
 
-3. **Start all 4 NestJS services + SvelteKit Admin Web** (in separate terminals):
+3. **Start all NestJS microservices + SvelteKit Admin Web** (in separate terminals):
    ```powershell
    # Terminal 1 — Core Social & Auth (:3001)
    pnpm dev:core-social
@@ -70,13 +70,16 @@ Choose **Mode A** for fast hot-reload backend/web development, or **Mode B** to 
    # Terminal 2 — Admin RBAC & Moderation (:3002)
    pnpm dev:admin-rbac
 
-   # Terminal 3 — Media Transcoding Worker (RabbitMQ + FFmpeg)
+   # Terminal 3 — Baileys WhatsApp OTP & Messaging API (:3003)
+   pnpm dev:whatsapp
+
+   # Terminal 4 — Media Transcoding Worker (RabbitMQ + FFmpeg)
    pnpm dev:media-worker
 
-   # Terminal 4 — API Gateway & Rate-Limited Media Proxy (:3000)
+   # Terminal 5 — API Gateway & Rate-Limited Media Proxy (:3000)
    pnpm dev:gateway
 
-   # Terminal 5 — SvelteKit 5 Admin Dashboard (:4000)
+   # Terminal 6 — SvelteKit 5 Admin Dashboard (:4000, includes /admin/whatsapp)
    pnpm dev:admin-web
    ```
 
@@ -141,7 +144,8 @@ Stop containers anytime with `pnpm infra:down` (Mode A) or `pnpm stack:down` (Mo
 | **API Gateway & Media Proxy** | `http://localhost:3000` | Public REST (`/api/v1`), Socket.IO (`/ws`), Media Proxy (`/media/*`, `/assets/*`) |
 | **Core Social & Auth** | `http://localhost:3001` | Internal service (`/health/live`, `/health/ready`) |
 | **Admin RBAC & Moderation** | `http://localhost:3002` | Internal service (`/health/live`, `/health/ready`) |
-| **SvelteKit Admin Dashboard** | `http://localhost:4000/admin` | Internal Ops UI (Dynamic RBAC + Menus) |
+| **WhatsApp Baileys API** | `http://localhost:3003` | Internal multi-session Baileys OTP & messaging service (managed via `/admin/whatsapp`) |
+| **SvelteKit Admin Dashboard** | `http://localhost:4000/admin` | Internal Ops UI (Dynamic RBAC, Menus & `/admin/whatsapp` QR/Session Manager) |
 | **RabbitMQ Management UI** | `http://localhost:15672` | Login: `neira` / `neira_dev_password` |
 | **MinIO Console (Private)** | `http://localhost:9001` | Login: `neira_minio_access` / `neira_minio_secret_key` (all buckets private) |
 | **PostgreSQL 16 + PostGIS** | `localhost:5432` | DBs: `neira_social`, `neira_admin` (`neira` / `neira_dev_password`) |

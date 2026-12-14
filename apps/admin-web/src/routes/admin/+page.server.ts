@@ -11,6 +11,7 @@ export const load: PageServerLoad = async ({ locals }) => {
       { name: 'core-social-service', role: 'Auth, Feed, Places, DM, Sounds', port: 3001 },
       { name: 'media-worker-service', role: 'FFmpeg CMAF/fMP4 HLS Transcoder', port: null },
       { name: 'admin-rbac-service', role: 'Dynamic RBAC, Moderation & Audit', port: 3002 },
+      { name: 'whatsapp-service', role: 'Baileys Multi-Session WhatsApp OTP & API', port: 3003 },
     ],
   };
 };

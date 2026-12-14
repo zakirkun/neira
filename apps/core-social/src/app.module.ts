@@ -5,8 +5,10 @@ import { RedisService } from './common/redis.service';
 import { StorageService } from './common/storage.service';
 import { RabbitMqService } from './common/rabbitmq.service';
 import { AuthService } from './auth/auth.service';
+import { OtpService } from './auth/otp.service';
 import { AuthController } from './auth/auth.controller';
 import { UsersService } from './users/users.service';
+import { ContactsService } from './users/contacts.service';
 import { UsersController } from './users/users.controller';
 import { VideosService } from './videos/videos.service';
 import { VideosController } from './videos/videos.controller';
@@ -42,7 +44,9 @@ import { DmController } from './dm/dm.controller';
     StorageService,
     RabbitMqService,
     AuthService,
+    OtpService,
     UsersService,
+    ContactsService,
     VideosService,
     SoundsService,
     CounterSyncService,

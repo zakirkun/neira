@@ -3,6 +3,7 @@ export type ServiceName =
   | 'core-social-service'
   | 'media-worker-service'
   | 'admin-rbac-service'
+  | 'whatsapp-service'
   | 'admin-web';
 
 export interface ResponseMeta {

@@ -1,11 +1,17 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { eq, isNull, or, and } from 'drizzle-orm';
-import type { AuthResponseDto, UserProfileDto } from '@neira/contracts';
+import { hashPhoneForContactMatch, normalizePhoneToE164 } from '@neira/common';
+import type {
+  AuthResponseDto,
+  GoogleAuthResponseDto,
+  UserProfileDto,
+} from '@neira/contracts';
 import { socialDb } from '../db/client';
 import { authSessions, users } from '../db/schema';
 import { RedisService } from '../common/redis.service';
@@ -21,12 +27,19 @@ import {
   verifyAccessToken,
 } from './token.util';
 import {
+  googleLoginSchema,
   loginSchema,
   logoutSchema,
   parseWithSchema,
   refreshSchema,
   registerSchema,
 } from './auth.validation';
+import { verifyOtpVerificationToken } from './otp.service';
+import {
+  signGoogleSignupToken,
+  verifyGoogleIdToken,
+  verifyGoogleSignupToken,
+} from './google-auth.util';
 
 export function toUserProfileDto(
   row: typeof users.$inferSelect,
@@ -36,6 +49,7 @@ export function toUserProfileDto(
     id: row.id,
     username: row.username,
     displayName: row.displayName,
+    phone: row.phone,
     bio: row.bio,
     avatarUrl: row.avatarUrl,
     avatarThumbhash: row.avatarThumbhash,
@@ -57,16 +71,70 @@ export class AuthService {
   async register(rawBody: unknown, ipAddress?: string): Promise<AuthResponseDto> {
     const dto = parseWithSchema(registerSchema, rawBody);
     const normalizedUsername = dto.username.toLowerCase();
-    const normalizedEmail = dto.email.toLowerCase();
+
+    let normalizedPhone: string;
+    try {
+      normalizedPhone = normalizePhoneToE164(dto.phone);
+    } catch {
+      throw new BadRequestException({
+        code: 'INVALID_PHONE_NUMBER',
+        message: 'A valid phone number is required to register',
+      });
+    }
+
+    try {
+      verifyOtpVerificationToken(dto.otpVerificationToken, normalizedPhone);
+    } catch (err) {
+      throw new UnauthorizedException({
+        code: 'PHONE_OTP_NOT_VERIFIED',
+        message: err instanceof Error ? err.message : 'WhatsApp OTP verification required',
+      });
+    }
+
+    let googleId: string | null = null;
+    let normalizedEmail: string | null = dto.email ? dto.email.toLowerCase() : null;
+    let resolvedAvatarUrl: string | null = dto.avatarUrl ?? null;
+
+    if (dto.googleSignupToken) {
+      try {
+        const gPayload = verifyGoogleSignupToken(dto.googleSignupToken);
+        googleId = gPayload.googleId;
+        normalizedEmail = normalizedEmail ?? gPayload.email;
+        resolvedAvatarUrl = resolvedAvatarUrl ?? gPayload.avatarUrl;
+      } catch {
+        throw new UnauthorizedException({
+          code: 'GOOGLE_SIGNUP_TOKEN_INVALID',
+          message: 'Google signup session expired; please continue with Google again',
+        });
+      }
+    }
+
+    const phoneHash = hashPhoneForContactMatch(normalizedPhone);
+    const conflictConditions = [
+      eq(users.username, normalizedUsername),
+      eq(users.phone, normalizedPhone),
+      ...(normalizedEmail ? [eq(users.email, normalizedEmail)] : []),
+      ...(googleId ? [eq(users.googleId, googleId)] : []),
+    ];
 
     const existing = await socialDb
-      .select({ id: users.id, username: users.username, email: users.email })
+      .select({
+        id: users.id,
+        username: users.username,
+        email: users.email,
+        phone: users.phone,
+      })
       .from(users)
-      .where(or(eq(users.username, normalizedUsername), eq(users.email, normalizedEmail)))
+      .where(or(...conflictConditions))
       .limit(1);
 
     if (existing.length > 0) {
-      const conflictField = existing[0].username === normalizedUsername ? 'username' : 'email';
+      const conflictField =
+        existing[0].username === normalizedUsername
+          ? 'username'
+          : existing[0].phone === normalizedPhone
+            ? 'phone number'
+            : 'email';
       throw new ConflictException({
         code: 'ACCOUNT_EXISTS',
         message: `An account with that ${conflictField} already exists`,
@@ -79,8 +147,13 @@ export class AuthService {
       .values({
         username: normalizedUsername,
         email: normalizedEmail,
+        phone: normalizedPhone,
+        phoneHash,
+        phoneVerifiedAt: new Date(),
+        googleId,
         passwordHash,
         displayName: dto.displayName,
+        avatarUrl: resolvedAvatarUrl,
       })
       .returning();
 
@@ -96,16 +169,29 @@ export class AuthService {
     const dto = parseWithSchema(loginSchema, rawBody);
     const identifier = dto.identifier.toLowerCase();
 
+    let maybePhone: string | null = null;
+    try {
+      maybePhone = normalizePhoneToE164(dto.identifier);
+    } catch {
+      maybePhone = null;
+    }
+
+    const lookupConditions = [
+      eq(users.email, identifier),
+      eq(users.username, identifier),
+      ...(maybePhone ? [eq(users.phone, maybePhone)] : []),
+    ];
+
     const [user] = await socialDb
       .select()
       .from(users)
-      .where(or(eq(users.email, identifier), eq(users.username, identifier)))
+      .where(or(...lookupConditions))
       .limit(1);
 
     if (!user || !user.passwordHash) {
       throw new UnauthorizedException({
         code: 'INVALID_CREDENTIALS',
-        message: 'Invalid email/username or password',
+        message: 'Invalid identifier or password',
       });
     }
 
@@ -113,7 +199,7 @@ export class AuthService {
     if (!valid) {
       throw new UnauthorizedException({
         code: 'INVALID_CREDENTIALS',
-        message: 'Invalid email/username or password',
+        message: 'Invalid identifier or password',
       });
     }
 
@@ -130,6 +216,62 @@ export class AuthService {
       platform: dto.platform,
       ipAddress,
     });
+  }
+
+  async loginWithGoogle(rawBody: unknown, ipAddress?: string): Promise<GoogleAuthResponseDto> {
+    const dto = parseWithSchema(googleLoginSchema, rawBody);
+
+    let identity;
+    try {
+      identity = await verifyGoogleIdToken(dto.idToken);
+    } catch (err) {
+      throw new UnauthorizedException({
+        code: 'GOOGLE_AUTH_FAILED',
+        message: err instanceof Error ? err.message : 'Unable to verify Google ID token',
+      });
+    }
+
+    const [existing] = await socialDb
+      .select()
+      .from(users)
+      .where(or(eq(users.googleId, identity.googleId), eq(users.email, identity.email)))
+      .limit(1);
+
+    if (existing) {
+      if (existing.status !== 'ACTIVE') {
+        throw new ForbiddenException({
+          code: 'ACCOUNT_RESTRICTED',
+          message: `Account is currently ${existing.status.toLowerCase()}`,
+        });
+      }
+
+      // Link googleId if user previously registered with the same verified email
+      if (!existing.googleId) {
+        await socialDb
+          .update(users)
+          .set({ googleId: identity.googleId, updatedAt: new Date() })
+          .where(eq(users.id, existing.id));
+      }
+
+      const auth = await this.createSessionResponse(existing, {
+        deviceId: dto.deviceId,
+        deviceName: dto.deviceName,
+        platform: dto.platform,
+        ipAddress,
+      });
+      return { isNewUser: false, auth };
+    }
+
+    // New user: return prefilled Google profile & signed token to complete Onboarding Wizard
+    return {
+      isNewUser: true,
+      googleProfile: {
+        email: identity.email,
+        displayName: identity.displayName,
+        avatarUrl: identity.avatarUrl,
+        googleSignupToken: signGoogleSignupToken(identity),
+      },
+    };
   }
 
   async refresh(rawBody: unknown): Promise<AuthResponseDto> {
@@ -149,7 +291,6 @@ export class AuthService {
       });
     }
 
-    // Reuse detection: if an already-revoked token is presented, revoke all active user sessions.
     if (session.revokedAt) {
       await socialDb
         .update(authSessions)
@@ -185,7 +326,6 @@ export class AuthService {
     const nextRefreshHash = hashOpaqueToken(nextRefreshToken);
     const nextExpiresAt = new Date(Date.now() + getRefreshTtlSec() * 1000);
 
-    // Atomic rotation: revoke previous session row & insert fresh rotated row
     await socialDb.transaction(async (tx) => {
       await tx
         .update(authSessions)

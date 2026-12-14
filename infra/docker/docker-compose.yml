@@ -146,6 +146,9 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-neira_minio_access}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
       PUBLIC_GATEWAY_BASE_URL: ${PUBLIC_GATEWAY_BASE_URL:-http://localhost:8080}
+      WHATSAPP_SERVICE_URL: http://whatsapp:3003
+      GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
+      OTP_SIGNING_SECRET: ${OTP_SIGNING_SECRET:-dev_neira_otp_secret_replace_in_production_32chars}
       MEDIA_PROXY_SIGNING_SECRET: ${MEDIA_PROXY_SIGNING_SECRET:-dev_neira_media_proxy_secret_replace_in_production_32chars}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
     depends_on:
@@ -201,6 +204,7 @@ services:
       REDIS_URL: redis://redis:6379
       CORE_SOCIAL_URL: http://core-social:3001
       ADMIN_RBAC_URL: http://admin-rbac:3002
+      WHATSAPP_SERVICE_URL: http://whatsapp:3003
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
       MINIO_USE_SSL: "false"
@@ -212,6 +216,7 @@ services:
       RATE_LIMIT_ASSETS_PER_MIN: ${RATE_LIMIT_ASSETS_PER_MIN:-300}
       RATE_LIMIT_UPLOAD_PER_MIN: ${RATE_LIMIT_UPLOAD_PER_MIN:-10}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
     depends_on:
       redis:
         condition: service_healthy
@@ -251,6 +256,25 @@ services:
     networks:
       - neira-net
 
+  whatsapp:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/whatsapp-service/Dockerfile
+    container_name: neira-whatsapp
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      WHATSAPP_SERVICE_PORT: 3003
+      WA_SESSIONS_DIR: /data/wa-sessions
+      WA_DEFAULT_SESSION_ID: ${WA_DEFAULT_SESSION_ID:-neira-otp-primary}
+    volumes:
+      - neira_wa_sessions:/data/wa-sessions
+    ports:
+      - "${WHATSAPP_SERVICE_PORT:-3003}:3003"
+    networks:
+      - neira-net
+
   admin-web:
     profiles: ["apps"]
     build:
@@ -263,6 +287,7 @@ services:
       PORT: 4000
       PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Neira Ops}
       INTERNAL_API_GATEWAY_URL: http://gateway:3000
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
     depends_on:
       gateway:
         condition: service_started
@@ -276,6 +301,7 @@ volumes:
   neira_redis_data:
   neira_rmq_data:
   neira_minio_data:
+  neira_wa_sessions:
 
 networks:
   neira-net:
