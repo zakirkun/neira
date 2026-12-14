@@ -86,6 +86,47 @@ export class RabbitMqService implements OnModuleDestroy {
     this.logger.info('Subscribed to social.media.events queue');
   }
 
+  async subscribeEngagementEvents(handlers: {
+    onVideoLiked: (payload: { videoId: string; actorId: string; authorId: string }) => Promise<void>;
+  }): Promise<void> {
+    if (process.env.DISABLE_RABBITMQ === 'true') return;
+    const { channel } = await this.getHandle();
+    await channel.assertQueue(RABBITMQ_QUEUES.SOCIAL_ENGAGEMENT_EVENTS, {
+      durable: true,
+      arguments: {
+        'x-dead-letter-exchange': 'neira.dlx',
+        'x-dead-letter-routing-key': 'social.dlq',
+      },
+    });
+    await channel.bindQueue(
+      RABBITMQ_QUEUES.SOCIAL_ENGAGEMENT_EVENTS,
+      NEIRA_EVENTS_EXCHANGE,
+      'engagement.#',
+    );
+
+    await channel.consume(
+      RABBITMQ_QUEUES.SOCIAL_ENGAGEMENT_EVENTS,
+      async (msg: ConsumeMessage | null) => {
+        if (!msg) return;
+        try {
+          const envelope = JSON.parse(msg.content.toString('utf8')) as EventEnvelope<unknown>;
+          if (msg.fields.routingKey === ROUTING_KEYS.ENGAGEMENT_VIDEO_LIKED) {
+            await handlers.onVideoLiked(
+              envelope.payload as { videoId: string; actorId: string; authorId: string },
+            );
+          }
+          channel.ack(msg);
+        } catch (err) {
+          this.logger.error({ err }, 'Failed handling social.engagement.events message');
+          channel.nack(msg, false, false);
+        }
+      },
+      { noAck: false },
+    );
+
+    this.logger.info('Subscribed to social.engagement.events queue');
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.handle?.close();
   }

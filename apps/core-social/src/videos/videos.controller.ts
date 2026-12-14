@@ -70,6 +70,7 @@ export class VideosController {
 
   @Get('feed/fyp')
   async getFypFeed(
+    @Headers('x-user-id') viewerId: string | undefined,
     @Query('limit') limit: string | undefined,
     @Query('cursor') cursor: string | undefined,
     @Req() req: RequestWithCorrelation,
@@ -78,6 +79,7 @@ export class VideosController {
     const result = await this.videosService.getForYouFeed(
       Number.isFinite(parsedLimit) ? parsedLimit : 10,
       cursor,
+      viewerId,
     );
     return {
       success: true,

@@ -5,9 +5,11 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/creator_studio/presentation/creator_studio_screen.dart';
 import '../../features/discovery/presentation/places_screen.dart';
+import '../../features/discovery/presentation/search_screen.dart';
 import '../../features/dm/presentation/inbox_screen.dart';
 import '../../features/feed/presentation/feed_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/sounds/presentation/sound_detail_screen.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -16,6 +18,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/search',
+        builder: (context, state) => const SearchScreen(),
+      ),
+      GoRoute(
+        path: '/sounds/:id',
+        builder: (context, state) => SoundDetailScreen(
+          soundId: state.pathParameters['id'] ?? 'sound',
+          title: state.uri.queryParameters['title'] ?? 'Original Sound',
+        ),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {

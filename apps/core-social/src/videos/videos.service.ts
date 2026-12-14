@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   MAX_UPLOAD_SIZE_BYTES,
@@ -17,7 +17,18 @@ import {
   type VideoFeedItemDto,
 } from '@neira/contracts';
 import { socialDb } from '../db/client';
-import { follows, places, sounds, users, videos } from '../db/schema';
+import {
+  bookmarks,
+  follows,
+  hashtags,
+  places,
+  sounds,
+  users,
+  videoHashtags,
+  videoLikes,
+  videos,
+} from '../db/schema';
+import { extractHashtags } from '../engagement/hashtag-parser.util';
 import { parseWithSchema } from '../auth/auth.validation';
 import { RedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
@@ -92,6 +103,24 @@ export class VideosService {
       .update(videos)
       .set({ rawObjectKey })
       .where(eq(videos.id, created.id));
+
+    // Automatically parse and link #hashtags from caption
+    const parsedTags = extractHashtags(dto.caption);
+    for (const tagName of parsedTags) {
+      const [tagRow] = await socialDb
+        .insert(hashtags)
+        .values({ name: tagName, videosCount: 1 })
+        .onConflictDoUpdate({
+          target: hashtags.name,
+          set: { videosCount: sql`${hashtags.videosCount} + 1` },
+        })
+        .returning({ id: hashtags.id });
+
+      await socialDb
+        .insert(videoHashtags)
+        .values({ videoId: created.id, hashtagId: tagRow.id })
+        .onConflictDoNothing();
+    }
 
     const expiresInSec = 600;
     const uploadUrl = this.storage.createGatewayUploadUrl({
@@ -281,6 +310,7 @@ export class VideosService {
   async getForYouFeed(
     limitRaw = 10,
     cursorRaw?: string,
+    viewerId?: string,
   ): Promise<Pick<PaginatedResponse<VideoFeedItemDto>, 'data' | 'pagination'>> {
     const limit = Math.min(Math.max(1, limitRaw), 25);
     const cursor = decodeFeedCursor(cursorRaw);
@@ -323,7 +353,10 @@ export class VideosService {
       ? encodeFeedCursor({ offset: cursor.offset + limit, seedTimestamp: cursor.seedTimestamp })
       : null;
 
-    const hydrated = await this.hydrateVideos(pageRows.map((r) => r.id));
+    const hydrated = await this.hydrateVideos(
+      pageRows.map((r) => r.id),
+      viewerId,
+    );
     return {
       data: hydrated,
       pagination: { nextCursor, hasMore, limit },
@@ -365,7 +398,10 @@ export class VideosService {
 
     const hasMore = rows.length > limit;
     const slice = hasMore ? rows.slice(0, limit) : rows;
-    const hydrated = await this.hydrateVideos(slice.map((r) => r.id));
+    const hydrated = await this.hydrateVideos(
+      slice.map((r) => r.id),
+      viewerId,
+    );
 
     return {
       data: hydrated,
@@ -379,40 +415,57 @@ export class VideosService {
     };
   }
 
-  private async hydrateVideos(videoIds: string[]): Promise<VideoFeedItemDto[]> {
+  async hydrateVideos(videoIds: string[], viewerId?: string): Promise<VideoFeedItemDto[]> {
     if (videoIds.length === 0) return [];
 
-    const rows = await socialDb
-      .select({
-        video: videos,
-        author: {
-          id: users.id,
-          username: users.username,
-          displayName: users.displayName,
-          avatarUrl: users.avatarUrl,
-          avatarThumbhash: users.avatarThumbhash,
-          isVerified: users.isVerified,
-        },
-        sound: {
-          id: sounds.id,
-          title: sounds.title,
-          artistName: sounds.artistName,
-          audioUrl: sounds.audioUrl,
-          coverUrl: sounds.coverUrl,
-          durationMs: sounds.durationMs,
-        },
-        place: {
-          id: places.id,
-          slug: places.slug,
-          name: places.name,
-          region: places.region,
-        },
-      })
-      .from(videos)
-      .innerJoin(users, eq(videos.authorId, users.id))
-      .leftJoin(sounds, eq(videos.soundId, sounds.id))
-      .leftJoin(places, eq(videos.placeId, places.id))
-      .where(inArray(videos.id, videoIds));
+    const [rows, likedRows, bookmarkedRows] = await Promise.all([
+      socialDb
+        .select({
+          video: videos,
+          author: {
+            id: users.id,
+            username: users.username,
+            displayName: users.displayName,
+            avatarUrl: users.avatarUrl,
+            avatarThumbhash: users.avatarThumbhash,
+            isVerified: users.isVerified,
+          },
+          sound: {
+            id: sounds.id,
+            title: sounds.title,
+            artistName: sounds.artistName,
+            audioUrl: sounds.audioUrl,
+            coverUrl: sounds.coverUrl,
+            durationMs: sounds.durationMs,
+          },
+          place: {
+            id: places.id,
+            slug: places.slug,
+            name: places.name,
+            region: places.region,
+          },
+        })
+        .from(videos)
+        .innerJoin(users, eq(videos.authorId, users.id))
+        .leftJoin(sounds, eq(videos.soundId, sounds.id))
+        .leftJoin(places, eq(videos.placeId, places.id))
+        .where(inArray(videos.id, videoIds)),
+      viewerId
+        ? socialDb
+            .select({ videoId: videoLikes.videoId })
+            .from(videoLikes)
+            .where(and(eq(videoLikes.userId, viewerId), inArray(videoLikes.videoId, videoIds)))
+        : Promise.resolve([]),
+      viewerId
+        ? socialDb
+            .select({ videoId: bookmarks.videoId })
+            .from(bookmarks)
+            .where(and(eq(bookmarks.userId, viewerId), inArray(bookmarks.videoId, videoIds)))
+        : Promise.resolve([]),
+    ]);
+
+    const likedSet = new Set(likedRows.map((r) => r.videoId));
+    const bookmarkedSet = new Set(bookmarkedRows.map((r) => r.videoId));
 
     const byId = new Map<string, VideoFeedItemDto>();
     for (const r of rows) {
@@ -441,8 +494,8 @@ export class VideosService {
         commentsCount: r.video.commentsCount,
         bookmarksCount: r.video.bookmarksCount,
         sharesCount: r.video.sharesCount,
-        hasLiked: false,
-        hasBookmarked: false,
+        hasLiked: likedSet.has(r.video.id),
+        hasBookmarked: bookmarkedSet.has(r.video.id),
         author: r.author,
         sound: r.sound?.id ? r.sound : null,
         place: r.place?.id ? r.place : null,

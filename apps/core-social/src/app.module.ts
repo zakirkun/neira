@@ -10,9 +10,27 @@ import { UsersService } from './users/users.service';
 import { UsersController } from './users/users.controller';
 import { VideosService } from './videos/videos.service';
 import { VideosController } from './videos/videos.controller';
+import { SoundsService } from './sounds/sounds.service';
+import { SoundsController } from './sounds/sounds.controller';
+import { CounterSyncService } from './engagement/counter-sync.service';
+import { EngagementService } from './engagement/engagement.service';
+import { EngagementController } from './engagement/engagement.controller';
+import { SearchService } from './search/search.service';
+import { SearchController } from './search/search.controller';
+import { NotificationsService } from './notifications/notifications.service';
+import { NotificationsController } from './notifications/notifications.controller';
 
 @Module({
-  controllers: [HealthController, AuthController, UsersController, VideosController],
+  controllers: [
+    HealthController,
+    AuthController,
+    UsersController,
+    VideosController,
+    SoundsController,
+    EngagementController,
+    SearchController,
+    NotificationsController,
+  ],
   providers: [
     RedisService,
     StorageService,
@@ -20,6 +38,11 @@ import { VideosController } from './videos/videos.controller';
     AuthService,
     UsersService,
     VideosService,
+    SoundsService,
+    CounterSyncService,
+    EngagementService,
+    SearchService,
+    NotificationsService,
   ],
 })
 export class AppModule implements OnModuleInit {
@@ -28,6 +51,7 @@ export class AppModule implements OnModuleInit {
   constructor(
     private readonly rabbitmq: RabbitMqService,
     private readonly videosService: VideosService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -37,8 +61,18 @@ export class AppModule implements OnModuleInit {
         onCompleted: (payload) => this.videosService.handleTranscodeCompleted(payload),
         onFailed: (payload) => this.videosService.handleTranscodeFailed(payload),
       });
+      await this.rabbitmq.subscribeEngagementEvents({
+        onVideoLiked: (payload) =>
+          this.notificationsService.create({
+            recipientId: payload.authorId,
+            actorId: payload.actorId,
+            type: 'LIKE',
+            entityType: 'VIDEO',
+            entityId: payload.videoId,
+          }),
+      });
     } catch (err) {
-      this.logger.warn({ err }, 'RabbitMQ media event subscription deferred (broker unavailable)');
+      this.logger.warn({ err }, 'RabbitMQ event subscriptions deferred (broker unavailable)');
     }
   }
 }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/media/video_player_pool_manager.dart';
+import '../../engagement/presentation/comments_bottom_sheet.dart';
 import '../data/feed_repository.dart';
 import 'feed_controller.dart';
 import 'widgets/feed_video_tile.dart';
@@ -79,6 +81,23 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                       onToggleBookmark: () => ref
                           .read(feedControllerProvider.notifier)
                           .toggleOptimisticBookmark(item.id),
+                      onOpenComments: () {
+                        showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => CommentsBottomSheet(
+                            videoId: item.id,
+                            initialCount: item.commentsCount,
+                          ),
+                        );
+                      },
+                      onOpenSound: () {
+                        final encodedTitle = Uri.encodeComponent(
+                          item.soundTitle ?? 'Original Sound',
+                        );
+                        context.push('/sounds/${item.id}?title=$encodedTitle');
+                      },
                       onSpeedBoostStart: () => pool.setPlaybackRate(2.0),
                       onSpeedBoostEnd: () => pool.setPlaybackRate(1.0),
                     );
@@ -119,6 +138,12 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                       selected: feed.activeTab == FeedTab.places,
                       onTap: () =>
                           ref.read(feedControllerProvider.notifier).switchTab(FeedTab.places),
+                    ),
+                    const SizedBox(width: 12),
+                    IconButton(
+                      tooltip: 'Search',
+                      icon: const Icon(Icons.search_rounded, color: Colors.white),
+                      onPressed: () => context.push('/search'),
                     ),
                   ],
                 ),

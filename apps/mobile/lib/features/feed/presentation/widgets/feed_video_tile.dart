@@ -26,6 +26,8 @@ class FeedVideoTile extends StatefulWidget {
     required this.onDoubleTapLike,
     required this.onToggleLike,
     required this.onToggleBookmark,
+    required this.onOpenComments,
+    required this.onOpenSound,
     required this.onSpeedBoostStart,
     required this.onSpeedBoostEnd,
   });
@@ -38,6 +40,8 @@ class FeedVideoTile extends StatefulWidget {
   final VoidCallback onDoubleTapLike;
   final VoidCallback onToggleLike;
   final VoidCallback onToggleBookmark;
+  final VoidCallback onOpenComments;
+  final VoidCallback onOpenSound;
   final VoidCallback onSpeedBoostStart;
   final VoidCallback onSpeedBoostEnd;
 
@@ -280,7 +284,7 @@ class _FeedVideoTileState extends State<FeedVideoTile> with SingleTickerProvider
                 _ActionRailButton(
                   icon: Icons.mode_comment_outlined,
                   label: _formatCount(item.commentsCount),
-                  onTap: () {},
+                  onTap: widget.onOpenComments,
                 ),
                 const SizedBox(height: 16),
                 _ActionRailButton(
@@ -361,19 +365,22 @@ class _FeedVideoTileState extends State<FeedVideoTile> with SingleTickerProvider
                 ],
                 if (item.soundTitle != null) ...[
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Icon(Icons.music_note_rounded, size: 14, color: Colors.white70),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          item.soundTitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  GestureDetector(
+                    onTap: widget.onOpenSound,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.music_note_rounded, size: 14, color: Colors.white70),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            item.soundTitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: Colors.white70),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ],
               ],

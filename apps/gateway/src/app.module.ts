@@ -9,6 +9,10 @@ import { DownstreamClientService } from './proxy/downstream-client.service';
 import { AuthGatewayController } from './routes/auth.controller';
 import { UsersGatewayController } from './routes/users.controller';
 import { VideosFeedGatewayController } from './routes/videos-feed.controller';
+import { SoundsGatewayController } from './routes/sounds.controller';
+import { EngagementGatewayController } from './routes/engagement.controller';
+import { DiscoveryGatewayController } from './routes/discovery.controller';
+import { NotificationsGatewayController } from './routes/notifications.controller';
 import { MediaProxyService } from './media/media-proxy.service';
 import {
   MediaProxyController,
@@ -21,6 +25,10 @@ import {
     AuthGatewayController,
     UsersGatewayController,
     VideosFeedGatewayController,
+    SoundsGatewayController,
+    EngagementGatewayController,
+    DiscoveryGatewayController,
+    NotificationsGatewayController,
     MediaProxyController,
     MediaUploadProxyController,
   ],

@@ -23,10 +23,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
-    // Tap like heart increments count optimistically
+    // Tap like heart increments count optimistically with 0ms lag
     await tester.tap(find.byIcon(Icons.favorite_border_rounded));
     await tester.pump();
     expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
+
+    // Tap Comments opens CommentsBottomSheet with Pinned badge
+    await tester.tap(find.byIcon(Icons.mode_comment_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Pinned'), findsOneWidget);
+    expect(find.text('Liked by creator'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
+    // Navigate to Creator Studio and select Banda Sunset filter preset
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('Neira Studio'), findsOneWidget);
+
+    await tester.tap(find.text('Banda Sunset'));
+    await tester.pump();
+    expect(find.textContaining('Filter: Banda Sunset'), findsOneWidget);
   });
 
   test('VideoPlayerPoolPlanner caps active slots at 3 and recycles deterministically', () {
