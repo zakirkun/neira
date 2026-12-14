@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@theme {
+  /* Banda Neira oceanic slate & spice-amber operations palette */
+  --color-surface: #0b1117;
+  --color-surface-elevated: #121b24;
+  --color-sidebar: #0e161e;
+  --color-sidebar-border: #1e2c3a;
+  --color-sidebar-accent: #172432;
+  --color-foreground: #f1f5f9;
+  --color-muted: #94a3b8;
+  --color-primary: #0ea5a4;
+  --color-primary-foreground: #042f2e;
+  --color-accent: #d97706;
+  --color-border: #1f2e3d;
+}

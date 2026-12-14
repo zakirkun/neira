@@ -1,0 +1,282 @@
+name: neira
+
+services:
+  # ===========================================================================
+  # Core Infrastructure Services (always started by default)
+  # ===========================================================================
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: neira-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-neira}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neira_dev_password}
+      POSTGRES_DB: postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - neira_pg_data:/var/lib/postgresql/data
+      - ./postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-neira} -d neira_social"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - neira-net
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: neira-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - neira_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - neira-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: neira-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-neira}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-neira_dev_password}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - neira_rmq_data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - neira-net
+
+  minio:
+    # Community-maintained MinIO mirror (upstream Docker Hub minio/minio images were removed)
+    image: pgsty/minio:latest
+    container_name: neira-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-neira_minio_access}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - neira_minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || wget -q -O - http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - neira-net
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: neira-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ACCESS_KEY:-neira_minio_access} ${MINIO_SECRET_KEY:-neira_minio_secret_key};
+      mc mb --ignore-existing local/neira-raw;
+      mc mb --ignore-existing local/neira-media;
+      mc mb --ignore-existing local/neira-assets;
+      mc anonymous set none local/neira-raw;
+      mc anonymous set none local/neira-media;
+      mc anonymous set none local/neira-assets;
+      mc ilm rule add --expire-days 7 local/neira-raw || true;
+      echo 'MinIO private buckets initialized successfully (gateway proxy only).';
+      "
+    networks:
+      - neira-net
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: neira-nginx
+    restart: unless-stopped
+    ports:
+      - "${NGINX_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - neira-net
+
+  # ===========================================================================
+  # Application Services (Lean 4-Service NestJS Split + SvelteKit Admin Web)
+  # Start with: docker compose --profile apps up --build -d
+  # ===========================================================================
+  core-social:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/core-social/Dockerfile
+    container_name: neira-core-social
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      CORE_SOCIAL_PORT: 3001
+      SOCIAL_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_social
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-neira}:${RABBITMQ_PASSWORD:-neira_dev_password}@rabbitmq:5672
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_USE_SSL: "false"
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-neira_minio_access}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
+      PUBLIC_GATEWAY_BASE_URL: ${PUBLIC_GATEWAY_BASE_URL:-http://localhost:8080}
+      MEDIA_PROXY_SIGNING_SECRET: ${MEDIA_PROXY_SIGNING_SECRET:-dev_neira_media_proxy_secret_replace_in_production_32chars}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    ports:
+      - "${CORE_SOCIAL_PORT:-3001}:3001"
+    networks:
+      - neira-net
+
+  admin-rbac:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/admin-rbac/Dockerfile
+    container_name: neira-admin-rbac
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      ADMIN_RBAC_PORT: 3002
+      ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_admin
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-neira}:${RABBITMQ_PASSWORD:-neira_dev_password}@rabbitmq:5672
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "${ADMIN_RBAC_PORT:-3002}:3002"
+    networks:
+      - neira-net
+
+  gateway:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/gateway/Dockerfile
+    container_name: neira-gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      GATEWAY_PORT: 3000
+      REDIS_URL: redis://redis:6379
+      CORE_SOCIAL_URL: http://core-social:3001
+      ADMIN_RBAC_URL: http://admin-rbac:3002
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_USE_SSL: "false"
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-neira_minio_access}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
+      MEDIA_PROXY_SIGNING_SECRET: ${MEDIA_PROXY_SIGNING_SECRET:-dev_neira_media_proxy_secret_replace_in_production_32chars}
+      RATE_LIMIT_MEDIA_HLS_PER_MIN: ${RATE_LIMIT_MEDIA_HLS_PER_MIN:-240}
+      RATE_LIMIT_MEDIA_DOWNLOAD_PER_MIN: ${RATE_LIMIT_MEDIA_DOWNLOAD_PER_MIN:-20}
+      RATE_LIMIT_ASSETS_PER_MIN: ${RATE_LIMIT_ASSETS_PER_MIN:-300}
+      RATE_LIMIT_UPLOAD_PER_MIN: ${RATE_LIMIT_UPLOAD_PER_MIN:-10}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
+    depends_on:
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      core-social:
+        condition: service_started
+      admin-rbac:
+        condition: service_started
+    ports:
+      - "${GATEWAY_PORT:-3000}:3000"
+    networks:
+      - neira-net
+
+  media-worker:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/media-worker/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-neira}:${RABBITMQ_PASSWORD:-neira_dev_password}@rabbitmq:5672
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_USE_SSL: "false"
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-neira_minio_access}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
+      MINIO_PUBLIC_MEDIA_BASE_URL: ${MINIO_PUBLIC_MEDIA_BASE_URL:-http://localhost:8080/media}
+      FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
+      FFMPEG_PRESET: ${FFMPEG_PRESET:-veryfast}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - neira-net
+
+  admin-web:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/admin-web/Dockerfile
+    container_name: neira-admin-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Neira Ops}
+      INTERNAL_API_GATEWAY_URL: http://gateway:3000
+    depends_on:
+      gateway:
+        condition: service_started
+    ports:
+      - "${ADMIN_WEB_PORT:-4000}:4000"
+    networks:
+      - neira-net
+
+volumes:
+  neira_pg_data:
+  neira_redis_data:
+  neira_rmq_data:
+  neira_minio_data:
+
+networks:
+  neira-net:
+    driver: bridge

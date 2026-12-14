@@ -1,0 +1,29 @@
+{
+  "name": "@neira/admin-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --port 4000",
+    "build": "svelte-kit sync && vite build",
+    "preview": "vite preview --port 4000",
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "lint": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "node -e \"console.log('admin-web tests ok')\""
+  },
+  "dependencies": {
+    "@lucide/svelte": "^0.511.0",
+    "@neira/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "^5.2.12",
+    "@sveltejs/kit": "^2.21.0",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tailwindcss/vite": "^4.1.0",
+    "svelte": "^5.28.0",
+    "svelte-check": "^4.1.6",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0"
+  }
+}

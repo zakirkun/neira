@@ -1,0 +1,173 @@
+import { DEFAULT_SEED_MENUS, PERMISSIONS, type PermissionCode } from '@neira/contracts';
+import { adminDb, adminDbPool } from './client';
+import { menuPermissions, menus, permissions, rolePermissions, roles } from './schema';
+
+const SEED_ROLES: Array<{
+  code: string;
+  name: string;
+  description: string;
+  isSystem: boolean;
+  permissionCodes: PermissionCode[];
+}> = [
+  {
+    code: 'super_admin',
+    name: 'Super Admin',
+    description: 'Unrestricted platform & RBAC governance',
+    isSystem: true,
+    permissionCodes: Object.values(PERMISSIONS),
+  },
+  {
+    code: 'trust_safety_lead',
+    name: 'Trust & Safety Lead',
+    description: 'Moderation leadership, account bans, and audit access',
+    isSystem: true,
+    permissionCodes: [
+      PERMISSIONS.DASHBOARD_OVERVIEW_READ,
+      PERMISSIONS.MODERATION_REPORT_READ,
+      PERMISSIONS.MODERATION_REPORT_RESOLVE,
+      PERMISSIONS.USERS_ACCOUNT_READ,
+      PERMISSIONS.USERS_ACCOUNT_BAN,
+      PERMISSIONS.VIDEOS_CONTENT_READ,
+      PERMISSIONS.VIDEOS_CONTENT_SHADOW_RESTRICT,
+      PERMISSIONS.VIDEOS_CONTENT_REMOVE,
+      PERMISSIONS.SOUNDS_AUDIO_MUTE,
+      PERMISSIONS.AUDIT_LOG_READ,
+    ],
+  },
+  {
+    code: 'moderator',
+    name: 'Moderator',
+    description: 'Frontline content report triage and shadow restrictions',
+    isSystem: false,
+    permissionCodes: [
+      PERMISSIONS.DASHBOARD_OVERVIEW_READ,
+      PERMISSIONS.MODERATION_REPORT_READ,
+      PERMISSIONS.MODERATION_REPORT_RESOLVE,
+      PERMISSIONS.VIDEOS_CONTENT_READ,
+      PERMISSIONS.VIDEOS_CONTENT_SHADOW_RESTRICT,
+    ],
+  },
+  {
+    code: 'content_curator',
+    name: 'Content Curator',
+    description: 'Banda Neira Places & Curated Story Collections editor',
+    isSystem: false,
+    permissionCodes: [
+      PERMISSIONS.DASHBOARD_OVERVIEW_READ,
+      PERMISSIONS.CURATION_PLACE_READ,
+      PERMISSIONS.CURATION_PLACE_WRITE,
+      PERMISSIONS.CURATION_COLLECTION_READ,
+      PERMISSIONS.CURATION_COLLECTION_WRITE,
+      PERMISSIONS.VIDEOS_CONTENT_READ,
+      PERMISSIONS.HASHTAGS_TAG_FEATURE,
+    ],
+  },
+  {
+    code: 'media_ops',
+    name: 'Media Ops',
+    description: 'FFmpeg transcoding pipeline monitor and job retries',
+    isSystem: false,
+    permissionCodes: [
+      PERMISSIONS.DASHBOARD_OVERVIEW_READ,
+      PERMISSIONS.OPS_TRANSCODE_READ,
+      PERMISSIONS.OPS_TRANSCODE_RETRY,
+      PERMISSIONS.OPS_HEALTH_READ,
+    ],
+  },
+];
+
+async function seed() {
+  console.log('Seeding Neira Dynamic RBAC permissions, roles, and menus...');
+
+  const permissionIdByCode = new Map<string, string>();
+  for (const code of Object.values(PERMISSIONS)) {
+    const [moduleName, resource, action] = code.split(':');
+    const [row] = await adminDb
+      .insert(permissions)
+      .values({
+        code,
+        module: moduleName,
+        resource,
+        action,
+        description: `Allows ${action} on ${moduleName}/${resource}`,
+      })
+      .onConflictDoUpdate({
+        target: permissions.code,
+        set: { module: moduleName, resource, action },
+      })
+      .returning({ id: permissions.id, code: permissions.code });
+
+    permissionIdByCode.set(row.code, row.id);
+  }
+
+  for (const roleSeed of SEED_ROLES) {
+    const [roleRow] = await adminDb
+      .insert(roles)
+      .values({
+        code: roleSeed.code,
+        name: roleSeed.name,
+        description: roleSeed.description,
+        isSystem: roleSeed.isSystem,
+      })
+      .onConflictDoUpdate({
+        target: roles.code,
+        set: { name: roleSeed.name, description: roleSeed.description },
+      })
+      .returning({ id: roles.id });
+
+    for (const permCode of roleSeed.permissionCodes) {
+      const permId = permissionIdByCode.get(permCode);
+      if (!permId) continue;
+      await adminDb
+        .insert(rolePermissions)
+        .values({ roleId: roleRow.id, permissionId: permId })
+        .onConflictDoNothing();
+    }
+  }
+
+  for (const menuSeed of DEFAULT_SEED_MENUS) {
+    const [menuRow] = await adminDb
+      .insert(menus)
+      .values({
+        code: menuSeed.code,
+        label: menuSeed.label,
+        routePath: menuSeed.routePath,
+        iconKey: menuSeed.iconKey,
+        sectionGroup: menuSeed.sectionGroup,
+        sortOrder: menuSeed.sortOrder,
+        isVisible: menuSeed.isVisible,
+        isActive: true,
+      })
+      .onConflictDoUpdate({
+        target: menus.code,
+        set: {
+          label: menuSeed.label,
+          routePath: menuSeed.routePath,
+          iconKey: menuSeed.iconKey,
+          sectionGroup: menuSeed.sectionGroup,
+          sortOrder: menuSeed.sortOrder,
+        },
+      })
+      .returning({ id: menus.id });
+
+    for (const permCode of menuSeed.requiredPermissions) {
+      const permId = permissionIdByCode.get(permCode);
+      if (!permId) continue;
+      await adminDb
+        .insert(menuPermissions)
+        .values({ menuId: menuRow.id, permissionId: permId })
+        .onConflictDoNothing();
+    }
+  }
+
+  console.log('Neira Dynamic RBAC seed completed.');
+}
+
+seed()
+  .catch((err) => {
+    console.error('RBAC seed failed', err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await adminDbPool.end();
+  });

@@ -1,0 +1,111 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  Req,
+  UnauthorizedException,
+} from '@nestjs/common';
+import type {
+  ApiResponse,
+  PaginatedResponse,
+  UploadCompleteResponseDto,
+  UploadInitResponseDto,
+  VideoFeedItemDto,
+} from '@neira/contracts';
+import type { RequestWithCorrelation } from '@neira/common';
+import { VideosService } from './videos.service';
+
+@Controller('internal')
+export class VideosController {
+  constructor(private readonly videosService: VideosService) {}
+
+  @Post('videos/upload-init')
+  async initUpload(
+    @Headers('x-user-id') userId: string | undefined,
+    @Body() body: unknown,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<UploadInitResponseDto>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const data = await this.videosService.initUpload(userId, body);
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Post('videos/:id/upload-complete')
+  @HttpCode(202)
+  async completeUpload(
+    @Param('id') videoId: string,
+    @Headers('x-user-id') userId: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<UploadCompleteResponseDto>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const data = await this.videosService.completeUpload(userId, videoId, req.correlationId);
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Get('videos/:id')
+  async getVideo(
+    @Param('id') videoId: string,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<VideoFeedItemDto>> {
+    const data = await this.videosService.getVideoById(videoId);
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Get('feed/fyp')
+  async getFypFeed(
+    @Query('limit') limit: string | undefined,
+    @Query('cursor') cursor: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<PaginatedResponse<VideoFeedItemDto>> {
+    const parsedLimit = limit ? Number(limit) : 10;
+    const result = await this.videosService.getForYouFeed(
+      Number.isFinite(parsedLimit) ? parsedLimit : 10,
+      cursor,
+    );
+    return {
+      success: true,
+      data: result.data,
+      pagination: result.pagination,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Get('feed/following')
+  async getFollowingFeed(
+    @Headers('x-user-id') userId: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Query('cursor') cursor: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<PaginatedResponse<VideoFeedItemDto>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const parsedLimit = limit ? Number(limit) : 10;
+    const result = await this.videosService.getFollowingFeed(
+      userId,
+      Number.isFinite(parsedLimit) ? parsedLimit : 10,
+      cursor,
+    );
+    return {
+      success: true,
+      data: result.data,
+      pagination: result.pagination,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+}

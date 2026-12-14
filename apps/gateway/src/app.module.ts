@@ -1,0 +1,42 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { HealthController } from './health/health.controller';
+import { RealtimeGateway } from './ws/realtime.gateway';
+import { GatewayRedisService } from './common/redis.service';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { RateLimitGuard } from './rate-limit/rate-limit.guard';
+import { DownstreamClientService } from './proxy/downstream-client.service';
+import { AuthGatewayController } from './routes/auth.controller';
+import { UsersGatewayController } from './routes/users.controller';
+import { VideosFeedGatewayController } from './routes/videos-feed.controller';
+import { MediaProxyService } from './media/media-proxy.service';
+import {
+  MediaProxyController,
+  MediaUploadProxyController,
+} from './media/media-proxy.controller';
+
+@Module({
+  controllers: [
+    HealthController,
+    AuthGatewayController,
+    UsersGatewayController,
+    VideosFeedGatewayController,
+    MediaProxyController,
+    MediaUploadProxyController,
+  ],
+  providers: [
+    GatewayRedisService,
+    DownstreamClientService,
+    MediaProxyService,
+    RealtimeGateway,
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
+  ],
+})
+export class AppModule {}

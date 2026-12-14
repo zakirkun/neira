@@ -1,0 +1,34 @@
+{
+  "name": "neira-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Neira short-form video social platform monorepo",
+  "scripts": {
+    "build": "pnpm -r --filter ./packages/* --filter ./apps/* build",
+    "typecheck": "pnpm -r --filter ./packages/* --filter ./apps/* typecheck",
+    "lint": "pnpm -r --filter ./packages/* --filter ./apps/* lint",
+    "test": "pnpm -r --filter ./packages/* --filter ./apps/* test",
+    "dev:gateway": "pnpm --filter @neira/gateway dev",
+    "dev:core-social": "pnpm --filter @neira/core-social dev",
+    "dev:media-worker": "pnpm --filter @neira/media-worker dev",
+    "dev:admin-rbac": "pnpm --filter @neira/admin-rbac dev",
+    "dev:admin-web": "pnpm --filter @neira/admin-web dev",
+    "db:social:generate": "pnpm --filter @neira/core-social db:generate",
+    "db:social:push": "pnpm --filter @neira/core-social db:push",
+    "db:admin:generate": "pnpm --filter @neira/admin-rbac db:generate",
+    "db:admin:push": "pnpm --filter @neira/admin-rbac db:push",
+    "infra:up": "docker compose -f infra/docker/docker-compose.yml up -d postgres redis rabbitmq minio minio-init nginx",
+    "infra:down": "docker compose -f infra/docker/docker-compose.yml down",
+    "stack:up": "docker compose -f infra/docker/docker-compose.yml --profile apps up --build -d",
+    "stack:down": "docker compose -f infra/docker/docker-compose.yml --profile apps down",
+    "verify:infra": "node scripts/verify-infra.mjs"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "^3.750.0",
+    "@aws-sdk/s3-request-presigner": "^3.750.0",
+    "amqplib": "^0.10.5",
+    "ioredis": "^5.5.0",
+    "pg": "^8.13.3",
+    "typescript": "^5.8.0"
+  }
+}

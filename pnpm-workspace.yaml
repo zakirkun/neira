@@ -1,0 +1,10 @@
+packages:
+  - "packages/*"
+  - "apps/gateway"
+  - "apps/core-social"
+  - "apps/media-worker"
+  - "apps/admin-rbac"
+  - "apps/admin-web"
+
+onlyBuiltDependencies:
+  - esbuild

@@ -1,0 +1,65 @@
+name: Neira CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  backend-and-web:
+    name: Monorepo Typecheck, Build & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared contracts and common packages
+        run: pnpm --filter @neira/contracts --filter @neira/common build
+
+      - name: Typecheck all TypeScript apps and packages
+        run: pnpm typecheck
+
+      - name: Build all services and SvelteKit admin dashboard
+        run: pnpm build
+
+      - name: Run unit tests
+        run: pnpm test
+
+  docker-compose-validate:
+    name: Validate Docker Compose Stack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml syntax
+        run: docker compose -f infra/docker/docker-compose.yml --profile apps config -q
+
+  flutter-mobile:
+    name: Flutter Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Dart dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+      - name: Run Flutter analyzer
+        working-directory: apps/mobile
+        run: flutter analyze
+      - name: Run Flutter tests
+        working-directory: apps/mobile
+        run: flutter test

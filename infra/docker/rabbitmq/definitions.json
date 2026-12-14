@@ -1,0 +1,234 @@
+{
+  "rabbit_version": "3.13.0",
+  "users": [
+    {
+      "name": "neira",
+      "password": "neira_dev_password",
+      "tags": ["administrator"]
+    }
+  ],
+  "vhosts": [{ "name": "/" }],
+  "permissions": [
+    {
+      "user": "neira",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "neira.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "neira.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "media.transcode.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "media.transcode.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "neira.dlx",
+        "x-dead-letter-routing-key": "media.transcode.dlq"
+      }
+    },
+    {
+      "name": "social.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "social.media.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "neira.dlx",
+        "x-dead-letter-routing-key": "social.dlq"
+      }
+    },
+    {
+      "name": "social.moderation.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "neira.dlx",
+        "x-dead-letter-routing-key": "social.dlq"
+      }
+    },
+    {
+      "name": "social.engagement.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "neira.dlx",
+        "x-dead-letter-routing-key": "social.dlq"
+      }
+    },
+    {
+      "name": "social.telemetry.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "admin.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "admin.ops.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "neira.dlx",
+        "x-dead-letter-routing-key": "admin.dlq"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "neira.dlx",
+      "vhost": "/",
+      "destination": "media.transcode.dlq",
+      "destination_type": "queue",
+      "routing_key": "media.transcode.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "neira.dlx",
+      "vhost": "/",
+      "destination": "social.dlq",
+      "destination_type": "queue",
+      "routing_key": "social.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "neira.dlx",
+      "vhost": "/",
+      "destination": "admin.dlq",
+      "destination_type": "queue",
+      "routing_key": "admin.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "media.transcode.queue",
+      "destination_type": "queue",
+      "routing_key": "media.transcode.requested",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "media.transcode.queue",
+      "destination_type": "queue",
+      "routing_key": "media.transcode.retry",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.media.events",
+      "destination_type": "queue",
+      "routing_key": "media.transcode.completed",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.media.events",
+      "destination_type": "queue",
+      "routing_key": "media.transcode.failed",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.moderation.events",
+      "destination_type": "queue",
+      "routing_key": "moderation.#",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.engagement.events",
+      "destination_type": "queue",
+      "routing_key": "engagement.#",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.engagement.events",
+      "destination_type": "queue",
+      "routing_key": "remix.created",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.engagement.events",
+      "destination_type": "queue",
+      "routing_key": "dm.message.offline",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "social.telemetry.events",
+      "destination_type": "queue",
+      "routing_key": "analytics.watch.recorded",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "admin.ops.events",
+      "destination_type": "queue",
+      "routing_key": "media.transcode.#",
+      "arguments": {}
+    },
+    {
+      "source": "neira.events",
+      "vhost": "/",
+      "destination": "admin.ops.events",
+      "destination_type": "queue",
+      "routing_key": "report.created",
+      "arguments": {}
+    }
+  ]
+}
