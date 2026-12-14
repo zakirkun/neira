@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Post,
   Req,
@@ -10,29 +11,72 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import type { ApiResponse, ClientBootTokenResponseDto } from '@neira/contracts';
 import { Public, RateLimit } from '../auth/auth.decorators';
 import { ClientBootTokenGuard } from '../auth/client-boot-token.guard';
+import { DeviceTokenService } from '../auth/device-token.service';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 import { DownstreamClientService } from '../proxy/downstream-client.service';
 
 @Controller('auth')
 export class AuthGatewayController {
-  constructor(private readonly downstream: DownstreamClientService) {}
+  constructor(
+    private readonly downstream: DownstreamClientService,
+    private readonly deviceTokens: DeviceTokenService,
+  ) {}
 
   @Public()
-  @RateLimit({ limit: 30, windowSec: 60 })
+  @RateLimit({ limit: 20, windowSec: 60 })
   @Post('client-token')
-  issueClientToken(
+  @HttpCode(200)
+  async issueClientToken(
     @Body() body: unknown,
     @Req() req: AuthenticatedRequest,
-    @Res() res: Response,
-  ) {
-    return this.downstream.forward(req, res, {
-      target: 'core-social',
-      path: '/internal/auth/client-token',
-      method: 'POST',
-      body,
+  ): Promise<ApiResponse<ClientBootTokenResponseDto>> {
+    const rawUa = req.headers['user-agent'];
+    const userAgent = Array.isArray(rawUa) ? rawUa[0] : rawUa;
+    const rawForwarded = req.headers['x-forwarded-for'];
+    const forwardedIp = Array.isArray(rawForwarded)
+      ? rawForwarded[0]
+      : rawForwarded?.split(',')[0]?.trim();
+    const ipAddress = forwardedIp || req.ip || 'unknown';
+
+    const data = await this.deviceTokens.issueDeviceToken(body, {
+      userAgent,
+      ipAddress,
     });
+
+    return {
+      success: true,
+      data,
+      meta: {
+        requestId: req.correlationId ?? 'unknown',
+        timestamp: new Date().toISOString(),
+      },
+    };
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 20, windowSec: 60 })
+  @Post('client-token/revoke')
+  @HttpCode(200)
+  async revokeClientToken(
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ revoked: boolean; tokenId?: string }>> {
+    const deviceId = req.deviceAttestation?.deviceId;
+    const data = deviceId
+      ? await this.deviceTokens.revokeDeviceToken(deviceId)
+      : { revoked: false };
+
+    return {
+      success: true,
+      data,
+      meta: {
+        requestId: req.correlationId ?? 'unknown',
+        timestamp: new Date().toISOString(),
+      },
+    };
   }
 
   @Public()

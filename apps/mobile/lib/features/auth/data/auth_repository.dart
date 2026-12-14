@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/client_boot_token_store.dart';
+import '../../../core/network/device_identity_service.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/storage/token_storage.dart';
 import '../../security/domain/security_models.dart';
@@ -26,36 +27,73 @@ class AuthRepository {
     required this.tokenStorage,
     required this.googleIdTokenProvider,
     required this.bootTokenStore,
+    required this.deviceIdentity,
   });
 
   final Dio dio;
   final TokenStorage tokenStorage;
   final GoogleIdTokenProvider googleIdTokenProvider;
   final ClientBootTokenStore bootTokenStore;
+  final DeviceIdentityService deviceIdentity;
 
-  /// Acquires an anti-crawler signed boot token (`X-Neira-Client-Token`) during splash boot.
+  /// Acquires a hardened per-device `ngw_v2` gateway token (1 device = 1 active unique token)
+  /// authenticated by this device's persistent Ed25519 key pair during splash boot.
   Future<String> acquireClientBootToken({
-    String platform = 'ANDROID',
+    String? platform,
     String appVersion = '1.0.0',
   }) async {
     try {
+      final identity = await deviceIdentity.getOrCreateIdentity(
+        appVersion: appVersion,
+      );
+      final resolvedPlatform = platform ?? deviceIdentity.detectPlatform();
+      final timestampSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final nonce = deviceIdentity.generateNonce();
+      final proofSignature = await deviceIdentity.signBootAttestation(
+        timestampSec: timestampSec,
+        nonce: nonce,
+      );
+
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/client-token',
         data: {
-          'deviceId': bootTokenStore.deviceId,
-          'platform': platform,
+          'deviceId': identity.deviceId,
+          'devicePublicKey': identity.publicKeySpkiBase64,
+          'deviceFingerprint': identity.fingerprint,
+          'platform': resolvedPlatform,
           'appVersion': appVersion,
+          'timestampSec': timestampSec,
+          'nonce': nonce,
+          'deviceProofSignature': proofSignature,
         },
       );
       final data = res.data?['data'] as Map<String, dynamic>;
       final token = data['clientToken'] as String;
+      final tokenId = data['tokenId'] as String;
       final expiresInSec = (data['expiresInSec'] as num?)?.toInt() ?? 900;
-      bootTokenStore.save(token: token, expiresInSec: expiresInSec);
+      bootTokenStore.save(
+        token: token,
+        tokenId: tokenId,
+        deviceId: identity.deviceId,
+        expiresInSec: expiresInSec,
+      );
       return token;
     } on DioException catch (e) {
       throw Exception(
         _extractErrorMessage(e, 'Unable to obtain anti-bot client attestation'),
       );
+    }
+  }
+
+  Future<void> revokeClientBootToken() async {
+    try {
+      if (bootTokenStore.hasValidToken) {
+        await dio.post<void>('/auth/client-token/revoke');
+      }
+    } catch (_) {
+      // Always clear local token even when offline
+    } finally {
+      bootTokenStore.clear();
     }
   }
 
@@ -386,5 +424,6 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
     tokenStorage: ref.watch(tokenStorageProvider),
     googleIdTokenProvider: ref.watch(googleIdTokenProvider),
     bootTokenStore: ref.watch(clientBootTokenStoreProvider),
+    deviceIdentity: ref.watch(deviceIdentityServiceProvider),
   );
 });

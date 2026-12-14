@@ -33,6 +33,32 @@ export class GatewayRedisService implements OnModuleDestroy {
     return val === '1';
   }
 
+  async get(key: string): Promise<string | null> {
+    await this.ensureConnected();
+    return this.client.get(key);
+  }
+
+  async set(key: string, value: string, ttlSec: number): Promise<void> {
+    await this.ensureConnected();
+    await this.client.set(key, value, 'EX', Math.max(1, Math.floor(ttlSec)));
+  }
+
+  async setNx(key: string, value: string, ttlSec: number): Promise<boolean> {
+    await this.ensureConnected();
+    const res = await this.client.set(key, value, 'EX', Math.max(1, Math.floor(ttlSec)), 'NX');
+    return res === 'OK';
+  }
+
+  async del(key: string): Promise<void> {
+    await this.ensureConnected();
+    await this.client.del(key);
+  }
+
+  async ttl(key: string): Promise<number> {
+    await this.ensureConnected();
+    return this.client.ttl(key);
+  }
+
   async incrementRateLimit(
     key: string,
     windowSec: number,

@@ -11,8 +11,16 @@ import type { RequestWithCorrelation } from '@neira/common';
 import { GatewayRedisService } from '../common/redis.service';
 import { IS_OPTIONAL_AUTH_KEY, IS_PUBLIC_KEY } from './auth.decorators';
 
+export interface VerifiedDeviceAttestation {
+  deviceId: string;
+  deviceHash: string;
+  tokenId: string;
+  platform: 'IOS' | 'ANDROID' | 'WEB';
+}
+
 export interface AuthenticatedRequest extends RequestWithCorrelation {
   user?: JwtAccessPayload;
+  deviceAttestation?: VerifiedDeviceAttestation;
 }
 
 export function extractBearerToken(headerValue: string | undefined): string | null {

@@ -7,12 +7,6 @@ const captchaFieldsShape = {
   captchaAnswer: z.string().trim().min(1).max(32).optional(),
 };
 
-export const clientBootTokenSchema = z.object({
-  deviceId: z.string().trim().min(4).max(128),
-  platform: z.enum(['IOS', 'ANDROID', 'WEB']).default('ANDROID'),
-  appVersion: z.string().trim().max(32).optional(),
-});
-
 export const captchaChallengeSchema = z.object({
   purpose: z.enum(['REGISTER', 'LOGIN', 'FORGOT_PASSWORD']).default('REGISTER'),
 });

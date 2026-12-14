@@ -6,8 +6,12 @@ import {
 } from '@nestjs/common';
 import {
   CLIENT_BOOT_TOKEN_HEADER,
-  verifyClientBootToken,
+  CLIENT_DEVICE_ID_HEADER,
+  CLIENT_NONCE_HEADER,
+  CLIENT_SIGNATURE_HEADER,
+  CLIENT_TIMESTAMP_HEADER,
 } from '@neira/common';
+import { DeviceTokenService } from './device-token.service';
 import type { AuthenticatedRequest } from './jwt-auth.guard';
 
 const KNOWN_CRAWLER_UA_PATTERN =
@@ -18,23 +22,42 @@ export function isSuspiciousCrawlerUserAgent(userAgent?: string): boolean {
   return KNOWN_CRAWLER_UA_PATTERN.test(userAgent);
 }
 
+function readSingleHeader(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string | undefined {
+  const raw = headers[name];
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
 /**
- * Enforces that sensitive public auth endpoints (Register, Login, OTP, Forgot Password, Captcha)
- * carry a valid short-lived `X-Neira-Client-Token` acquired during app splash boot.
- * Blocks headless crawlers & scripts attempting to abuse account creation directly.
+ * Enforces that sensitive public auth endpoints carry:
+ * 1. A unique per-device `X-Neira-Client-Token` (`ngw_v2`, HKDF-signed, strictly 1 active per device in Redis)
+ * 2. Matching `X-Neira-Device-Id`, fresh `X-Neira-Timestamp` (±60s), and single-use `X-Neira-Nonce`
+ * 3. A valid Ed25519 Proof-of-Possession signature (`X-Neira-Device-Sig`) bound to method, path, nonce & token ID
+ *
+ * Blocks headless crawlers, stolen bearer token replays, and synthetic account abuse.
  */
 @Injectable()
 export class ClientBootTokenGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
-    if (process.env.DISABLE_CLIENT_BOOT_TOKEN === 'true') {
+  constructor(private readonly deviceTokenService: DeviceTokenService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    if (
+      process.env.DISABLE_CLIENT_BOOT_TOKEN === 'true' &&
+      process.env.NODE_ENV !== 'production'
+    ) {
       return true;
     }
 
     const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const rawHeader = req.headers[CLIENT_BOOT_TOKEN_HEADER];
-    const token = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-    const rawUa = req.headers['user-agent'];
-    const userAgent = Array.isArray(rawUa) ? rawUa[0] : rawUa;
+    const headers = req.headers as Record<string, string | string[] | undefined>;
+    const token = readSingleHeader(headers, CLIENT_BOOT_TOKEN_HEADER);
+    const deviceId = readSingleHeader(headers, CLIENT_DEVICE_ID_HEADER);
+    const timestampHeader = readSingleHeader(headers, CLIENT_TIMESTAMP_HEADER);
+    const nonce = readSingleHeader(headers, CLIENT_NONCE_HEADER);
+    const signature = readSingleHeader(headers, CLIENT_SIGNATURE_HEADER);
+    const userAgent = readSingleHeader(headers, 'user-agent');
 
     if (!token) {
       throw new ForbiddenException({
@@ -45,18 +68,19 @@ export class ClientBootTokenGuard implements CanActivate {
       });
     }
 
-    try {
-      verifyClientBootToken(token, { expectedUserAgent: userAgent });
-    } catch (err) {
-      throw new ForbiddenException({
-        code: 'CLIENT_BOOT_TOKEN_INVALID',
-        message:
-          err instanceof Error
-            ? `Client attestation rejected (${err.message}). Please relaunch the app.`
-            : 'Client attestation rejected',
-      });
-    }
+    const reqPath = req.originalUrl || req.url || '/';
+    const attestation = await this.deviceTokenService.verifyRequestAttestation({
+      token,
+      deviceId,
+      timestampHeader,
+      nonce,
+      signature,
+      method: req.method || 'POST',
+      path: reqPath,
+      userAgent,
+    });
 
+    req.deviceAttestation = attestation;
     return true;
   }
 }

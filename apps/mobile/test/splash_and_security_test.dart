@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:neira_mobile/core/network/client_boot_token_store.dart';
+import 'package:neira_mobile/core/network/device_identity_service.dart';
 import 'package:neira_mobile/core/storage/token_storage.dart';
 import 'package:neira_mobile/features/auth/data/auth_repository.dart';
 import 'package:neira_mobile/features/auth/data/google_sign_in_service.dart';
@@ -28,7 +29,10 @@ class _FakeBootService extends AppBootService {
             dio: Dio(),
             tokenStorage: InMemoryTokenStorage(),
             googleIdTokenProvider: _StubGoogleProvider(),
-            bootTokenStore: ClientBootTokenStore(initialDeviceId: 'dev-1'),
+            bootTokenStore: ClientBootTokenStore(),
+            deviceIdentity: DeviceIdentityService(
+              storage: InMemoryDeviceIdentityStorage(),
+            ),
           ),
         );
 
@@ -51,7 +55,10 @@ class _FakeSecurityRepository extends SecurityRepository {
             dio: Dio(),
             tokenStorage: InMemoryTokenStorage(),
             googleIdTokenProvider: _StubGoogleProvider(),
-            bootTokenStore: ClientBootTokenStore(initialDeviceId: 'dev-1'),
+            bootTokenStore: ClientBootTokenStore(),
+            deviceIdentity: DeviceIdentityService(
+              storage: InMemoryDeviceIdentityStorage(),
+            ),
           ),
           passkeyCrypto: PasskeyCryptoService(
             keyStore: InMemoryPasskeyKeyStore(),

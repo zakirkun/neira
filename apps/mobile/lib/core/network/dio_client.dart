@@ -7,10 +7,12 @@ import '../config/env_config.dart';
 import '../storage/token_storage.dart';
 import 'auth_refresh_interceptor.dart';
 import 'client_boot_token_store.dart';
+import 'device_identity_service.dart';
 
 final dioProvider = Provider<Dio>((ref) {
   final tokenStorage = ref.watch(tokenStorageProvider);
   final bootTokenStore = ref.watch(clientBootTokenStoreProvider);
+  final deviceIdentity = ref.watch(deviceIdentityServiceProvider);
 
   final baseOptions = BaseOptions(
     baseUrl: EnvConfig.apiBaseUrl,
@@ -28,11 +30,33 @@ final dioProvider = Provider<Dio>((ref) {
 
   dio.interceptors.addAll([
     InterceptorsWrapper(
-      onRequest: (options, handler) {
+      onRequest: (options, handler) async {
         options.headers['X-Request-Id'] = _generateCorrelationId();
         final clientToken = bootTokenStore.activeToken;
-        if (clientToken != null && clientToken.isNotEmpty) {
+        final tokenId = bootTokenStore.activeTokenId;
+        final deviceId = bootTokenStore.activeDeviceId;
+
+        if (clientToken != null &&
+            clientToken.isNotEmpty &&
+            tokenId != null &&
+            tokenId.isNotEmpty &&
+            deviceId != null &&
+            deviceId.isNotEmpty) {
+          final timestampSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+          final nonce = deviceIdentity.generateNonce();
+          final signature = await deviceIdentity.signRequestProof(
+            method: options.method,
+            path: options.uri.path,
+            timestampSec: timestampSec,
+            nonce: nonce,
+            tokenId: tokenId,
+          );
+
           options.headers[kClientBootTokenHeader] = clientToken;
+          options.headers[kClientDeviceIdHeader] = deviceId;
+          options.headers[kClientTimestampHeader] = '$timestampSec';
+          options.headers[kClientNonceHeader] = nonce;
+          options.headers[kClientSignatureHeader] = signature;
         }
         handler.next(options);
       },

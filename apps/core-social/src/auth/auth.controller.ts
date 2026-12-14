@@ -16,7 +16,6 @@ import type {
   AuthResponseDto,
   CaptchaChallengeResponseDto,
   CaptchaVerifyResponseDto,
-  ClientBootTokenResponseDto,
   ForgotPasswordRequestResponseDto,
   GoogleAuthResponseDto,
   PasskeyLoginOptionsResponseDto,
@@ -29,7 +28,7 @@ import type {
   TwoFactorChallengeDto,
   VerifyOtpResponseDto,
 } from '@neira/contracts';
-import { signClientBootToken, type RequestWithCorrelation } from '@neira/common';
+import type { RequestWithCorrelation } from '@neira/common';
 import { AuthService } from './auth.service';
 import { OtpService } from './otp.service';
 import { CaptchaService } from './captcha.service';
@@ -37,7 +36,6 @@ import { SecurityService } from './security.service';
 import {
   captchaChallengeSchema,
   captchaVerifySchema,
-  clientBootTokenSchema,
   parseWithSchema,
   requestOtpSchema,
   verifyOtpSchema,
@@ -51,30 +49,6 @@ export class AuthController {
     private readonly captchaService: CaptchaService,
     private readonly securityService: SecurityService,
   ) {}
-
-  @Post('client-token')
-  @HttpCode(200)
-  issueClientBootToken(
-    @Body() body: unknown,
-    @Headers('user-agent') userAgent: string | undefined,
-    @Req() req: RequestWithCorrelation,
-  ): ApiResponse<ClientBootTokenResponseDto> {
-    const dto = parseWithSchema(clientBootTokenSchema, body);
-    const signed = signClientBootToken({
-      deviceId: dto.deviceId,
-      platform: dto.platform,
-      appVersion: dto.appVersion,
-      userAgent,
-    });
-    return this.ok(
-      {
-        clientToken: signed.token,
-        expiresInSec: signed.expiresInSec,
-        issuedAt: signed.issuedAt,
-      },
-      req,
-    );
-  }
 
   @Post('captcha/challenge')
   @HttpCode(200)

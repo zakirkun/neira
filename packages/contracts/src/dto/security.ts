@@ -2,12 +2,19 @@ export type CaptchaPurpose = 'REGISTER' | 'LOGIN' | 'FORGOT_PASSWORD';
 
 export interface ClientBootTokenRequestDto {
   deviceId: string;
+  devicePublicKey: string; // Base64URL X.509 SPKI DER Ed25519 public key unique to this device
+  deviceFingerprint: string; // OS/model/app fingerprint hash
   platform: 'IOS' | 'ANDROID' | 'WEB';
   appVersion?: string;
+  timestampSec: number;
+  nonce: string;
+  deviceProofSignature: string; // Ed25519 signature over `neira:boot:${deviceId}:${timestampSec}:${nonce}`
 }
 
 export interface ClientBootTokenResponseDto {
   clientToken: string;
+  tokenId: string;
+  deviceHash: string;
   expiresInSec: number;
   issuedAt: string;
 }

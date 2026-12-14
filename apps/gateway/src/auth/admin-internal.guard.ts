@@ -9,12 +9,31 @@ import type { AuthenticatedRequest } from './jwt-auth.guard';
 
 export const ADMIN_INTERNAL_KEY_HEADER = 'x-admin-internal-key';
 
+// Runtime-generated ephemeral 256-bit key used only in non-production when env var is omitted.
+// Zero hardcoded secrets exist in source code; production fails fast if unconfigured.
+let ephemeralAdminInternalKey: string | null = null;
+
 export function resolveAdminInternalKey(): string {
-  return (
+  const configured = (
     process.env.ADMIN_INTERNAL_API_KEY ??
     process.env.ADMIN_JWT_SECRET ??
-    'dev_neira_admin_secret_replace_in_production_32chars'
-  );
+    ''
+  ).trim();
+
+  if (configured.length >= 32) {
+    return configured;
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'FATAL_SECURITY_CONFIG: ADMIN_INTERNAL_API_KEY or ADMIN_JWT_SECRET (min 32 chars) must be configured in production',
+    );
+  }
+
+  if (!ephemeralAdminInternalKey) {
+    ephemeralAdminInternalKey = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralAdminInternalKey;
 }
 
 export function isValidAdminInternalKey(

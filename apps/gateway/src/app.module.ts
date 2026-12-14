@@ -9,6 +9,7 @@ import { GatewayRedisService } from './common/redis.service';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { AdminInternalGuard } from './auth/admin-internal.guard';
 import { ClientBootTokenGuard } from './auth/client-boot-token.guard';
+import { DeviceTokenService } from './auth/device-token.service';
 import { RateLimitGuard } from './rate-limit/rate-limit.guard';
 import { DownstreamClientService } from './proxy/downstream-client.service';
 import { AuthGatewayController } from './routes/auth.controller';
@@ -55,6 +56,7 @@ import {
     MediaProxyService,
     RealtimeGateway,
     AdminInternalGuard,
+    DeviceTokenService,
     ClientBootTokenGuard,
     {
       provide: APP_INTERCEPTOR,

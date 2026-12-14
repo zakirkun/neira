@@ -36,3 +36,27 @@ test('AdminInternalGuard allows requests with configured key and rejects missing
     UnauthorizedException,
   );
 });
+
+test('resolveAdminInternalKey fails fast in production without env secret and generates random dev key', () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevApiKey = process.env.ADMIN_INTERNAL_API_KEY;
+  const prevJwtSecret = process.env.ADMIN_JWT_SECRET;
+  try {
+    delete process.env.ADMIN_INTERNAL_API_KEY;
+    delete process.env.ADMIN_JWT_SECRET;
+    process.env.NODE_ENV = 'test';
+    const devKey = resolveAdminInternalKey();
+    assert.ok(devKey.length >= 32);
+    assert.equal(devKey.includes('dev_neira_admin_secret'), false);
+
+    process.env.NODE_ENV = 'production';
+    assert.throws(() => resolveAdminInternalKey(), /FATAL_SECURITY_CONFIG/);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevApiKey === undefined) delete process.env.ADMIN_INTERNAL_API_KEY;
+    else process.env.ADMIN_INTERNAL_API_KEY = prevApiKey;
+    if (prevJwtSecret === undefined) delete process.env.ADMIN_JWT_SECRET;
+    else process.env.ADMIN_JWT_SECRET = prevJwtSecret;
+  }
+});

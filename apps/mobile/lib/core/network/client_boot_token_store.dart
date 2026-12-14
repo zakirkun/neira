@@ -1,30 +1,41 @@
-import 'dart:math';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 const String kClientBootTokenHeader = 'X-Neira-Client-Token';
+const String kClientDeviceIdHeader = 'X-Neira-Device-Id';
+const String kClientTimestampHeader = 'X-Neira-Timestamp';
+const String kClientNonceHeader = 'X-Neira-Nonce';
+const String kClientSignatureHeader = 'X-Neira-Device-Sig';
 const String kNeiraUserAgent = 'NeiraMobile/1.0 (Flutter)';
 
 class ClientBootTokenStore {
-  ClientBootTokenStore({String? initialDeviceId})
-      : deviceId = initialDeviceId ?? _generateDeviceId();
+  ClientBootTokenStore();
 
-  final String deviceId;
   String? _token;
+  String? _tokenId;
+  String? _deviceId;
   DateTime? _expiresAt;
 
-  String? get activeToken {
-    if (_token == null) return null;
-    if (_expiresAt != null && DateTime.now().isAfter(_expiresAt!)) {
-      return null;
-    }
-    return _token;
-  }
+  bool get _isExpired =>
+      _expiresAt != null && DateTime.now().isAfter(_expiresAt!);
 
-  bool get hasValidToken => activeToken != null;
+  String? get activeToken => _isExpired ? null : _token;
 
-  void save({required String token, required int expiresInSec}) {
+  String? get activeTokenId => _isExpired ? null : _tokenId;
+
+  String? get activeDeviceId => _isExpired ? null : _deviceId;
+
+  bool get hasValidToken =>
+      activeToken != null && activeTokenId != null && activeDeviceId != null;
+
+  void save({
+    required String token,
+    required String tokenId,
+    required String deviceId,
+    required int expiresInSec,
+  }) {
     _token = token;
+    _tokenId = tokenId;
+    _deviceId = deviceId;
     // Renew 30 seconds prior to exact expiry
     final safeSeconds = expiresInSec > 45 ? expiresInSec - 30 : expiresInSec;
     _expiresAt = DateTime.now().add(Duration(seconds: safeSeconds));
@@ -32,14 +43,9 @@ class ClientBootTokenStore {
 
   void clear() {
     _token = null;
+    _tokenId = null;
+    _deviceId = null;
     _expiresAt = null;
-  }
-
-  static String _generateDeviceId() {
-    final rand = Random.secure();
-    final hex =
-        List.generate(16, (_) => rand.nextInt(16).toRadixString(16)).join();
-    return 'neira_dev_$hex';
   }
 }
 

@@ -149,7 +149,6 @@ services:
       WHATSAPP_SERVICE_URL: http://whatsapp:3003
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
       OTP_SIGNING_SECRET: ${OTP_SIGNING_SECRET:-dev_neira_otp_secret_replace_in_production_32chars}
-      CLIENT_BOOT_TOKEN_SECRET: ${CLIENT_BOOT_TOKEN_SECRET:-dev_neira_boot_token_secret_replace_in_production_32chars}
       CAPTCHA_SIGNING_SECRET: ${CAPTCHA_SIGNING_SECRET:-dev_neira_captcha_secret_replace_in_production_32chars}
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-dev_neira_totp_encryption_key_replace_in_production_32chars}
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-neira.app}
@@ -220,7 +219,7 @@ services:
       RATE_LIMIT_ASSETS_PER_MIN: ${RATE_LIMIT_ASSETS_PER_MIN:-300}
       RATE_LIMIT_UPLOAD_PER_MIN: ${RATE_LIMIT_UPLOAD_PER_MIN:-10}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
-      CLIENT_BOOT_TOKEN_SECRET: ${CLIENT_BOOT_TOKEN_SECRET:-dev_neira_boot_token_secret_replace_in_production_32chars}
+      GATEWAY_TOKEN_SECRET: ${GATEWAY_TOKEN_SECRET:-}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
     depends_on:
       redis:
