@@ -101,3 +101,16 @@ export interface ModerationUserSuspendedPayload {
   expiresAt?: string;
   reason: string;
 }
+
+export interface ModerationVideoShadowRestrictedPayload {
+  videoId: string;
+  reason: string;
+  moderationActionId: string;
+}
+
+export interface ModerationSoundMutedPayload {
+  soundId: string;
+  muted: boolean;
+  reason: string;
+  moderationActionId: string;
+}

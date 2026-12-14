@@ -6,10 +6,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { eq, isNull, or, and } from 'drizzle-orm';
-import { hashPhoneForContactMatch, normalizePhoneToE164 } from '@neira/common';
+import { hashPhoneForContactMatch, maskPhoneNumber, normalizePhoneToE164 } from '@neira/common';
 import type {
   AuthResponseDto,
+  ForgotPasswordRequestResponseDto,
   GoogleAuthResponseDto,
+  TwoFactorChallengeDto,
   UserProfileDto,
 } from '@neira/contracts';
 import { socialDb } from '../db/client';
@@ -27,14 +29,19 @@ import {
   verifyAccessToken,
 } from './token.util';
 import {
+  forgotPasswordRequestSchema,
+  forgotPasswordResetSchema,
   googleLoginSchema,
   loginSchema,
   logoutSchema,
   parseWithSchema,
   refreshSchema,
   registerSchema,
+  twoFactorVerifyLoginSchema,
 } from './auth.validation';
-import { verifyOtpVerificationToken } from './otp.service';
+import { OtpService, verifyOtpVerificationToken } from './otp.service';
+import { CaptchaService } from './captcha.service';
+import { SecurityService } from './security.service';
 import {
   signGoogleSignupToken,
   verifyGoogleIdToken,
@@ -66,10 +73,24 @@ export function toUserProfileDto(
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly redis: RedisService) {}
+  constructor(
+    private readonly redis: RedisService,
+    private readonly otpService: OtpService,
+    private readonly captchaService: CaptchaService,
+    private readonly securityService: SecurityService,
+  ) {}
 
   async register(rawBody: unknown, ipAddress?: string): Promise<AuthResponseDto> {
     const dto = parseWithSchema(registerSchema, rawBody);
+    // Registration Step 1 (/auth/otp/request) already enforces CAPTCHA + WhatsApp OTP;
+    // validate additional CAPTCHA here if provided or explicitly mandated via env.
+    if (
+      dto.captchaToken ||
+      dto.captchaChallengeId ||
+      process.env.ENFORCE_DOUBLE_CAPTCHA_ON_REGISTER === 'true'
+    ) {
+      await this.captchaService.assertValid('REGISTER', dto);
+    }
     const normalizedUsername = dto.username.toLowerCase();
 
     let normalizedPhone: string;
@@ -165,8 +186,12 @@ export class AuthService {
     });
   }
 
-  async login(rawBody: unknown, ipAddress?: string): Promise<AuthResponseDto> {
+  async login(
+    rawBody: unknown,
+    ipAddress?: string,
+  ): Promise<AuthResponseDto | TwoFactorChallengeDto> {
     const dto = parseWithSchema(loginSchema, rawBody);
+    await this.captchaService.assertValid('LOGIN', dto);
     const identifier = dto.identifier.toLowerCase();
 
     let maybePhone: string | null = null;
@@ -210,12 +235,129 @@ export class AuthService {
       });
     }
 
+    // Enforce 2FA challenge if user enabled TOTP Authenticator
+    if (await this.securityService.isTwoFactorEnabled(user.id)) {
+      return this.securityService.createTwoFactorChallenge(user.id);
+    }
+
     return this.createSessionResponse(user, {
       deviceId: dto.deviceId,
       deviceName: dto.deviceName,
       platform: dto.platform,
       ipAddress,
     });
+  }
+
+  async verifyTwoFactorLogin(rawBody: unknown, ipAddress?: string): Promise<AuthResponseDto> {
+    const dto = parseWithSchema(twoFactorVerifyLoginSchema, rawBody);
+    const userId = await this.securityService.verifyTwoFactorChallenge(
+      dto.twoFactorChallengeToken,
+      dto.code,
+    );
+
+    const [user] = await socialDb.select().from(users).where(eq(users.id, userId)).limit(1);
+    if (!user || user.status !== 'ACTIVE') {
+      throw new ForbiddenException({
+        code: 'ACCOUNT_RESTRICTED',
+        message: 'Account is not active',
+      });
+    }
+
+    return this.createSessionResponse(user, {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName,
+      platform: dto.platform,
+      ipAddress,
+    });
+  }
+
+  async verifyPasskeyLogin(rawBody: unknown, ipAddress?: string): Promise<AuthResponseDto> {
+    const body = (rawBody ?? {}) as Record<string, unknown>;
+    const user = await this.securityService.verifyPasskeyLogin(rawBody);
+    return this.createSessionResponse(user, {
+      deviceId: typeof body.deviceId === 'string' ? body.deviceId : undefined,
+      deviceName: typeof body.deviceName === 'string' ? body.deviceName : undefined,
+      platform:
+        body.platform === 'IOS' || body.platform === 'ANDROID' || body.platform === 'WEB'
+          ? body.platform
+          : undefined,
+      ipAddress,
+    });
+  }
+
+  async requestPasswordReset(rawBody: unknown): Promise<ForgotPasswordRequestResponseDto> {
+    const dto = parseWithSchema(forgotPasswordRequestSchema, rawBody);
+    await this.captchaService.assertValid('FORGOT_PASSWORD', dto);
+
+    const identifier = dto.identifier.toLowerCase();
+    let maybePhone: string | null = null;
+    try {
+      maybePhone = normalizePhoneToE164(dto.identifier);
+    } catch {
+      maybePhone = null;
+    }
+
+    const [user] = await socialDb
+      .select({ id: users.id, phone: users.phone, status: users.status })
+      .from(users)
+      .where(
+        or(
+          eq(users.email, identifier),
+          eq(users.username, identifier),
+          ...(maybePhone ? [eq(users.phone, maybePhone)] : []),
+        ),
+      )
+      .limit(1);
+
+    if (!user || !user.phone || user.status !== 'ACTIVE') {
+      throw new BadRequestException({
+        code: 'RESET_ACCOUNT_UNAVAILABLE',
+        message: 'No active account with a verified WhatsApp phone number matched that identifier',
+      });
+    }
+
+    const otpRes = await this.otpService.requestOtp(user.phone, 'PASSWORD_RESET');
+    return {
+      phone: otpRes.phone,
+      phoneMasked: maskPhoneNumber(otpRes.phone),
+      expiresInSec: otpRes.expiresInSec,
+      resendAfterSec: otpRes.resendAfterSec,
+      channel: 'WHATSAPP',
+    };
+  }
+
+  async resetPassword(rawBody: unknown): Promise<{ reset: true }> {
+    const dto = parseWithSchema(forgotPasswordResetSchema, rawBody);
+    const verified = await this.otpService.verifyOtp(dto.phone, dto.code, 'PASSWORD_RESET');
+
+    const [user] = await socialDb
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.phone, verified.phone))
+      .limit(1);
+
+    if (!user) {
+      throw new BadRequestException({
+        code: 'USER_NOT_FOUND',
+        message: 'Account not found for this phone number',
+      });
+    }
+
+    const nextHash = await hashPassword(dto.newPassword);
+    await socialDb.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ passwordHash: nextHash, updatedAt: new Date() })
+        .where(eq(users.id, user.id));
+
+      // Revoke all existing sessions after a password reset
+      await tx
+        .update(authSessions)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(authSessions.userId, user.id), isNull(authSessions.revokedAt)));
+    });
+
+    return { reset: true };
   }
 
   async loginWithGoogle(rawBody: unknown, ipAddress?: string): Promise<GoogleAuthResponseDto> {

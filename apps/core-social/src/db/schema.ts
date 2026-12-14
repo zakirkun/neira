@@ -58,6 +58,36 @@ export const authSessions = pgTable('auth_sessions', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const userTwoFactor = pgTable('user_two_factor', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  totpSecretEncrypted: text('totp_secret_encrypted').notNull(),
+  isEnabled: boolean('is_enabled').default(false).notNull(),
+  backupCodesHashes: jsonb('backup_codes_hashes').$type<string[]>().default([]).notNull(),
+  enabledAt: timestamp('enabled_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const userPasskeys = pgTable(
+  'user_passkeys',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    credentialId: varchar('credential_id', { length: 512 }).notNull().unique(),
+    publicKeySpkiBase64: text('public_key_spki_base64').notNull(),
+    algorithm: integer('algorithm').default(-7).notNull(), // COSE ES256
+    counter: bigint('counter', { mode: 'number' }).default(0).notNull(),
+    deviceName: varchar('device_name', { length: 128 }).notNull(),
+    transports: jsonb('transports').$type<string[]>().default([]).notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_user_passkeys_user').on(table.userId)],
+);
+
 export const userInterests = pgTable(
   'user_interests',
   {

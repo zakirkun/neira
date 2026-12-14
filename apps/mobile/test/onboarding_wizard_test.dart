@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:neira_mobile/core/network/client_boot_token_store.dart';
 import 'package:neira_mobile/core/storage/token_storage.dart';
 import 'package:neira_mobile/features/auth/data/auth_repository.dart';
 import 'package:neira_mobile/features/auth/data/google_sign_in_service.dart';
@@ -10,6 +11,11 @@ import 'package:neira_mobile/features/auth/domain/auth_models.dart';
 import 'package:neira_mobile/features/auth/presentation/onboarding_wizard_screen.dart';
 import 'package:neira_mobile/features/contacts/data/contacts_repository.dart';
 import 'package:neira_mobile/features/contacts/domain/matched_contact_user.dart';
+import 'package:neira_mobile/features/security/domain/security_models.dart';
+
+// Minimal valid 1x1 transparent PNG data URI for CAPTCHA preview in widget tests
+const _kSamplePngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 class _FakeGoogleIdTokenProvider implements GoogleIdTokenProvider {
   @override
@@ -22,20 +28,53 @@ class _FakeAuthRepository extends AuthRepository {
           dio: Dio(),
           tokenStorage: InMemoryTokenStorage(),
           googleIdTokenProvider: _FakeGoogleIdTokenProvider(),
+          bootTokenStore: ClientBootTokenStore(initialDeviceId: 'test_dev_1'),
         );
 
   String? lastRegisteredPhone;
   String? lastOtpToken;
+  String? lastCaptchaTokenOnOtp;
   String? lastUsername;
   String? lastDisplayName;
   String? lastAvatarUrl;
-  String? lastGoogleSignupToken;
+
+  @override
+  Future<CaptchaChallengeData> requestCaptchaChallenge({
+    required String purpose,
+  }) async {
+    return CaptchaChallengeData(
+      challengeId: '11111111-1111-1111-1111-111111111111',
+      purpose: purpose,
+      imageDataUrl: _kSamplePngDataUrl,
+      prompt: 'Enter the 5 characters',
+      expiresInSec: 180,
+    );
+  }
+
+  @override
+  Future<CaptchaVerifiedResult> verifyCaptcha({
+    required String challengeId,
+    required String answer,
+  }) async {
+    if (answer.trim().toUpperCase() != 'N7K4P') {
+      throw Exception('Incorrect CAPTCHA');
+    }
+    return const CaptchaVerifiedResult(
+      captchaToken: 'captcha-token-verified-1234567890',
+      purpose: 'REGISTER',
+      expiresInSec: 300,
+    );
+  }
 
   @override
   Future<OtpRequestResult> requestWhatsAppOtp({
     required String phone,
     String purpose = 'REGISTER',
+    String? captchaToken,
+    String? captchaChallengeId,
+    String? captchaAnswer,
   }) async {
+    lastCaptchaTokenOnOtp = captchaToken;
     return OtpRequestResult(
       phone: phone,
       expiresInSec: 300,
@@ -69,13 +108,13 @@ class _FakeAuthRepository extends AuthRepository {
     String? email,
     String? avatarUrl,
     String? googleSignupToken,
+    String? captchaToken,
   }) async {
     lastRegisteredPhone = phone;
     lastOtpToken = otpVerificationToken;
     lastUsername = username;
     lastDisplayName = displayName;
     lastAvatarUrl = avatarUrl;
-    lastGoogleSignupToken = googleSignupToken;
 
     return NeiraUser(
       id: 'user-new-1',
@@ -138,7 +177,7 @@ class _FakeContactsRepository extends ContactsRepository {
 
 void main() {
   testWidgets(
-    'Onboarding Wizard completes Register (WhatsApp OTP) -> Name/Username/Avatar -> Password -> Import Contacts -> FYP',
+    'Onboarding Wizard completes Captcha + WhatsApp OTP -> Name/Username/Avatar -> Password -> Import Contacts -> FYP',
     (tester) async {
       final fakeAuth = _FakeAuthRepository();
       final fakeContacts = _FakeContactsRepository();
@@ -170,19 +209,34 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Step 1: Phone + WhatsApp OTP
+      // Step 1: Phone + Anti-Bot CAPTCHA + WhatsApp OTP
       expect(find.text('Step 1 of 4'), findsOneWidget);
       await tester.enterText(
         find.byKey(const Key('onboarding_phone_field')),
         '081234567890',
       );
+      await tester.enterText(
+        find.byKey(const Key('captcha_input_REGISTER')),
+        'N7K4P',
+      );
+      await tester.tap(find.byKey(const Key('captcha_verify_btn_REGISTER')));
+      await tester.pumpAndSettle();
+      expect(find.text('Human verification passed'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('onboarding_send_otp_btn')),
+      );
       await tester.tap(find.byKey(const Key('onboarding_send_otp_btn')));
       await tester.pumpAndSettle();
+      expect(fakeAuth.lastCaptchaTokenOnOtp, 'captcha-token-verified-1234567890');
 
       expect(find.byKey(const Key('onboarding_otp_field')), findsOneWidget);
       await tester.enterText(
         find.byKey(const Key('onboarding_otp_field')),
         '123456',
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('onboarding_verify_otp_btn')),
       );
       await tester.tap(find.byKey(const Key('onboarding_verify_otp_btn')));
       await tester.pumpAndSettle();
@@ -227,12 +281,16 @@ void main() {
       expect(find.text('Step 4 of 4'), findsOneWidget);
       expect(find.text('Welcome to Neira, @alya_banda!'), findsOneWidget);
 
+      await tester.ensureVisible(
+        find.text('Import Contacts & Find Friends'),
+      );
       await tester.tap(find.text('Import Contacts & Find Friends'));
       await tester.pumpAndSettle();
 
       expect(find.text('Nadia Maluku'), findsOneWidget);
       expect(find.textContaining('@banda_explorer'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('Follow'));
       await tester.tap(find.text('Follow'));
       await tester.pumpAndSettle();
       expect(find.text('Following'), findsOneWidget);

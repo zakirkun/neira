@@ -13,6 +13,10 @@ import {
   type EventEnvelope,
   type MediaTranscodeCompletedPayload,
   type MediaTranscodeFailedPayload,
+  type ModerationSoundMutedPayload,
+  type ModerationUserSuspendedPayload,
+  type ModerationVideoRemovedPayload,
+  type ModerationVideoShadowRestrictedPayload,
   type RoutingKey,
 } from '@neira/contracts';
 
@@ -152,6 +156,57 @@ export class RabbitMqService implements OnModuleDestroy {
     );
 
     this.logger.info('Subscribed to social.engagement.events queue');
+  }
+
+  async subscribeModerationEvents(handlers: {
+    onVideoRemoved: (payload: ModerationVideoRemovedPayload) => Promise<void>;
+    onVideoShadowRestricted: (payload: ModerationVideoShadowRestrictedPayload) => Promise<void>;
+    onUserSuspended: (payload: ModerationUserSuspendedPayload) => Promise<void>;
+    onSoundMuted: (payload: ModerationSoundMutedPayload) => Promise<void>;
+  }): Promise<void> {
+    if (process.env.DISABLE_RABBITMQ === 'true') return;
+    const { channel } = await this.getHandle();
+    await channel.assertQueue(RABBITMQ_QUEUES.SOCIAL_MODERATION_EVENTS, {
+      durable: true,
+      arguments: {
+        'x-dead-letter-exchange': 'neira.dlx',
+        'x-dead-letter-routing-key': 'social.dlq',
+      },
+    });
+    await channel.bindQueue(
+      RABBITMQ_QUEUES.SOCIAL_MODERATION_EVENTS,
+      NEIRA_EVENTS_EXCHANGE,
+      'moderation.#',
+    );
+
+    await channel.consume(
+      RABBITMQ_QUEUES.SOCIAL_MODERATION_EVENTS,
+      async (msg: ConsumeMessage | null) => {
+        if (!msg) return;
+        try {
+          const rk = msg.fields.routingKey;
+          const envelope = JSON.parse(msg.content.toString('utf8')) as EventEnvelope<unknown>;
+          if (rk === ROUTING_KEYS.MODERATION_VIDEO_REMOVED) {
+            await handlers.onVideoRemoved(envelope.payload as ModerationVideoRemovedPayload);
+          } else if (rk === ROUTING_KEYS.MODERATION_VIDEO_SHADOW_RESTRICTED) {
+            await handlers.onVideoShadowRestricted(
+              envelope.payload as ModerationVideoShadowRestrictedPayload,
+            );
+          } else if (rk === ROUTING_KEYS.MODERATION_USER_SUSPENDED) {
+            await handlers.onUserSuspended(envelope.payload as ModerationUserSuspendedPayload);
+          } else if (rk === ROUTING_KEYS.MODERATION_SOUND_MUTED) {
+            await handlers.onSoundMuted(envelope.payload as ModerationSoundMutedPayload);
+          }
+          channel.ack(msg);
+        } catch (err) {
+          this.logger.error({ err }, 'Failed handling social.moderation.events message');
+          channel.nack(msg, false, false);
+        }
+      },
+      { noAck: false },
+    );
+
+    this.logger.info('Subscribed to social.moderation.events queue');
   }
 
   async onModuleDestroy(): Promise<void> {

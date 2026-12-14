@@ -1,5 +1,6 @@
 import { env } from '$env/dynamic/private';
 import type {
+  ApiErrorResponse,
   ApiResponse,
   CreateWhatsAppSessionRequestDto,
   SendWhatsAppMessageRequestDto,
@@ -62,9 +63,9 @@ async function requestGateway<T>(
     );
   }
 
-  let parsed: ApiResponse<T> | null = null;
+  let parsed: ApiResponse<T> | ApiErrorResponse | null = null;
   try {
-    parsed = (await res.json()) as ApiResponse<T>;
+    parsed = (await res.json()) as ApiResponse<T> | ApiErrorResponse;
   } catch {
     throw new WhatsAppAdminApiError(
       `Invalid response from WhatsApp gateway (HTTP ${res.status})`,

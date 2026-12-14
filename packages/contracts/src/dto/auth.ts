@@ -3,7 +3,10 @@ export type DmPrivacy = 'EVERYONE' | 'MUTUALS' | 'NONE';
 
 export interface RequestOtpRequestDto {
   phone: string;
-  purpose?: 'REGISTER' | 'PHONE_VERIFY';
+  purpose?: 'REGISTER' | 'PHONE_VERIFY' | 'PASSWORD_RESET';
+  captchaToken?: string;
+  captchaChallengeId?: string;
+  captchaAnswer?: string;
 }
 
 export interface RequestOtpResponseDto {
@@ -16,7 +19,7 @@ export interface RequestOtpResponseDto {
 export interface VerifyOtpRequestDto {
   phone: string;
   code: string;
-  purpose?: 'REGISTER' | 'PHONE_VERIFY';
+  purpose?: 'REGISTER' | 'PHONE_VERIFY' | 'PASSWORD_RESET';
 }
 
 export interface VerifyOtpResponseDto {
@@ -35,6 +38,9 @@ export interface RegisterRequestDto {
   displayName: string;
   avatarUrl?: string;
   googleSignupToken?: string;
+  captchaToken?: string;
+  captchaChallengeId?: string;
+  captchaAnswer?: string;
   deviceId?: string;
   deviceName?: string;
   platform?: 'IOS' | 'ANDROID' | 'WEB';
@@ -43,6 +49,9 @@ export interface RegisterRequestDto {
 export interface LoginRequestDto {
   identifier: string; // email, username, or E.164 phone
   password: string;
+  captchaToken?: string;
+  captchaChallengeId?: string;
+  captchaAnswer?: string;
   deviceId?: string;
   deviceName?: string;
   platform?: 'IOS' | 'ANDROID' | 'WEB';

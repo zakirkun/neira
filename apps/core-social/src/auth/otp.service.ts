@@ -14,9 +14,11 @@ import { socialDb } from '../db/client';
 import { users } from '../db/schema';
 import { RedisService } from '../common/redis.service';
 
+export type OtpPurpose = 'REGISTER' | 'PHONE_VERIFY' | 'PASSWORD_RESET';
+
 export interface OtpVerificationTokenPayload {
   phone: string;
-  purpose: 'REGISTER' | 'PHONE_VERIFY';
+  purpose: OtpPurpose;
   verified: true;
   exp: number;
 }
@@ -45,7 +47,7 @@ export function hashOtpCode(phone: string, code: string): string {
 
 export function signOtpVerificationToken(
   phone: string,
-  purpose: 'REGISTER' | 'PHONE_VERIFY' = 'REGISTER',
+  purpose: OtpPurpose = 'REGISTER',
   expiresInSec = OTP_TOKEN_TTL_SEC,
   secret = getOtpSigningSecret(),
 ): string {
@@ -104,7 +106,7 @@ export class OtpService {
 
   async requestOtp(
     rawPhone: string,
-    purpose: 'REGISTER' | 'PHONE_VERIFY' = 'REGISTER',
+    purpose: OtpPurpose = 'REGISTER',
     deps?: {
       checkPhoneRegistered?: (phone: string) => Promise<boolean>;
       sendWhatsAppOtp?: (phone: string, text: string) => Promise<void>;
@@ -157,7 +159,10 @@ export class OtpService {
     await this.redis.set(otpKey, JSON.stringify(record), OTP_TTL_SEC);
     await this.redis.set(cooldownKey, '1', OTP_COOLDOWN_SEC);
 
-    const messageText = `Your Neira verification code is: *${code}*\n\nValid for 5 minutes. Never share this code with anyone.`;
+    const messageText =
+      purpose === 'PASSWORD_RESET'
+        ? `Your Neira password reset code is: *${code}*\n\nValid for 5 minutes. If you did not request a password reset, ignore this message.`
+        : `Your Neira verification code is: *${code}*\n\nValid for 5 minutes. Never share this code with anyone.`;
 
     if (deps?.sendWhatsAppOtp) {
       await deps.sendWhatsAppOtp(phone, messageText);
@@ -176,7 +181,7 @@ export class OtpService {
   async verifyOtp(
     rawPhone: string,
     rawCode: string,
-    purpose: 'REGISTER' | 'PHONE_VERIFY' = 'REGISTER',
+    purpose: OtpPurpose = 'REGISTER',
   ): Promise<VerifyOtpResponseDto> {
     let phone: string;
     try {

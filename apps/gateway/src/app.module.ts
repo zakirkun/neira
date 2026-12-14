@@ -5,12 +5,14 @@ import { RealtimeGateway } from './ws/realtime.gateway';
 import { GatewayRedisService } from './common/redis.service';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { AdminInternalGuard } from './auth/admin-internal.guard';
+import { ClientBootTokenGuard } from './auth/client-boot-token.guard';
 import { RateLimitGuard } from './rate-limit/rate-limit.guard';
 import { DownstreamClientService } from './proxy/downstream-client.service';
 import { AuthGatewayController } from './routes/auth.controller';
 import { UsersGatewayController } from './routes/users.controller';
 import { ContactsGatewayController } from './routes/contacts.controller';
 import { AdminWhatsAppGatewayController } from './routes/admin-whatsapp.controller';
+import { AdminOpsGatewayController } from './routes/admin-ops.controller';
 import { VideosFeedGatewayController } from './routes/videos-feed.controller';
 import { SoundsGatewayController } from './routes/sounds.controller';
 import { EngagementGatewayController } from './routes/engagement.controller';
@@ -31,6 +33,7 @@ import {
     UsersGatewayController,
     ContactsGatewayController,
     AdminWhatsAppGatewayController,
+    AdminOpsGatewayController,
     VideosFeedGatewayController,
     SoundsGatewayController,
     EngagementGatewayController,
@@ -47,6 +50,7 @@ import {
     MediaProxyService,
     RealtimeGateway,
     AdminInternalGuard,
+    ClientBootTokenGuard,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,

@@ -3,13 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neira_mobile/app.dart';
 import 'package:neira_mobile/core/media/video_player_pool_manager.dart';
+import 'package:neira_mobile/core/router/app_router.dart';
 
 void main() {
   testWidgets('NeiraApp navigates Feed -> Comments -> Studio -> Places -> DM Chat cleanly',
       (tester) async {
     await tester.pumpWidget(
-      const ProviderScope(
-        child: NeiraApp(),
+      ProviderScope(
+        overrides: [
+          initialRouteProvider.overrideWithValue('/feed'),
+        ],
+        child: const NeiraApp(),
       ),
     );
     await tester.pumpAndSettle();

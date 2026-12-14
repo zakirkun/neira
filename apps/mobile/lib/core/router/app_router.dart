@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/auth/domain/auth_models.dart';
+import '../../features/auth/presentation/forgot_password_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/onboarding_wizard_screen.dart';
 import '../../features/contacts/presentation/find_contacts_screen.dart';
@@ -15,15 +16,32 @@ import '../../features/dm/presentation/chat_room_screen.dart';
 import '../../features/dm/presentation/inbox_screen.dart';
 import '../../features/feed/presentation/feed_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/security/presentation/security_settings_screen.dart';
 import '../../features/sounds/presentation/sound_detail_screen.dart';
+import '../../features/splash/presentation/splash_screen.dart';
+
+final initialRouteProvider = Provider<String>((ref) => '/splash');
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final initialLocation = ref.watch(initialRouteProvider);
   return GoRouter(
-    initialLocation: '/feed',
+    initialLocation: initialLocation,
     routes: [
+      GoRoute(
+        path: '/splash',
+        builder: (context, state) => const SplashScreen(),
+      ),
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/forgot-password',
+        builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/security',
+        builder: (context, state) => const SecuritySettingsScreen(),
       ),
       GoRoute(
         path: '/onboarding',

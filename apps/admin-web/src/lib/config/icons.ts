@@ -29,6 +29,8 @@ export const ICON_REGISTRY: Record<string, IconComponent> = {
   smartphone: Smartphone as IconComponent,
 };
 
+export const ICON_KEYS = Object.keys(ICON_REGISTRY);
+
 export function getLucideIcon(key: string): IconComponent {
   return ICON_REGISTRY[key] ?? (LayoutDashboard as IconComponent);
 }

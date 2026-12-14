@@ -1,6 +1,17 @@
-import { Body, Controller, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import { Public, RateLimit } from '../auth/auth.decorators';
+import { ClientBootTokenGuard } from '../auth/client-boot-token.guard';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 import { DownstreamClientService } from '../proxy/downstream-client.service';
 
@@ -9,6 +20,57 @@ export class AuthGatewayController {
   constructor(private readonly downstream: DownstreamClientService) {}
 
   @Public()
+  @RateLimit({ limit: 30, windowSec: 60 })
+  @Post('client-token')
+  issueClientToken(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/client-token',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 25, windowSec: 60 })
+  @Post('captcha/challenge')
+  createCaptcha(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/captcha/challenge',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 25, windowSec: 60 })
+  @Post('captcha/verify')
+  verifyCaptcha(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/captcha/verify',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
   @RateLimit({ limit: 5, windowSec: 60 })
   @Post('otp/request')
   requestOtp(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
@@ -22,6 +84,7 @@ export class AuthGatewayController {
   }
 
   @Public()
+  @UseGuards(ClientBootTokenGuard)
   @RateLimit({ limit: 15, windowSec: 60 })
   @Post('otp/verify')
   verifyOtp(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
@@ -34,6 +97,7 @@ export class AuthGatewayController {
   }
 
   @Public()
+  @UseGuards(ClientBootTokenGuard)
   @RateLimit({ limit: 20, windowSec: 60 })
   @Post('google')
   googleLogin(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
@@ -47,6 +111,7 @@ export class AuthGatewayController {
   }
 
   @Public()
+  @UseGuards(ClientBootTokenGuard)
   @RateLimit({ limit: 15, windowSec: 60 })
   @Post('register')
   register(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
@@ -59,12 +124,48 @@ export class AuthGatewayController {
   }
 
   @Public()
+  @UseGuards(ClientBootTokenGuard)
   @RateLimit({ limit: 20, windowSec: 60 })
   @Post('login')
   login(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
     return this.downstream.forward(req, res, {
       target: 'core-social',
       path: '/internal/auth/login',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 5, windowSec: 60 })
+  @Post('forgot-password/request')
+  requestPasswordReset(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/forgot-password/request',
+      method: 'POST',
+      body,
+      timeoutMs: 12000,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 10, windowSec: 60 })
+  @Post('forgot-password/reset')
+  resetPassword(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/forgot-password/reset',
       method: 'POST',
       body,
     });
@@ -89,6 +190,133 @@ export class AuthGatewayController {
       path: '/internal/auth/logout',
       method: 'POST',
       body,
+    });
+  }
+
+  // --- 2FA & Passkey Security Endpoints ---
+
+  @Get('security/status')
+  getSecurityStatus(@Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/security/status',
+      method: 'GET',
+    });
+  }
+
+  @Post('2fa/setup')
+  setupTotp(@Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/2fa/setup',
+      method: 'POST',
+    });
+  }
+
+  @Post('2fa/enable')
+  enableTotp(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/2fa/enable',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Post('2fa/disable')
+  disableTotp(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/2fa/disable',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 15, windowSec: 60 })
+  @Post('2fa/verify-login')
+  verifyTwoFactorLogin(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/2fa/verify-login',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Post('passkeys/register/options')
+  createPasskeyRegisterOptions(@Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/passkeys/register/options',
+      method: 'POST',
+    });
+  }
+
+  @Post('passkeys/register/verify')
+  verifyPasskeyRegister(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/passkeys/register/verify',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 20, windowSec: 60 })
+  @Post('passkeys/login/options')
+  createPasskeyLoginOptions(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/passkeys/login/options',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Public()
+  @UseGuards(ClientBootTokenGuard)
+  @RateLimit({ limit: 20, windowSec: 60 })
+  @Post('passkeys/login/verify')
+  verifyPasskeyLogin(
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/auth/passkeys/login/verify',
+      method: 'POST',
+      body,
+    });
+  }
+
+  @Delete('passkeys/:id')
+  deletePasskey(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: `/internal/auth/passkeys/${encodeURIComponent(id)}`,
+      method: 'DELETE',
     });
   }
 }

@@ -5,11 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/assets/neira_assets.dart';
 import '../../../core/theme/neira_theme.dart';
 import '../../contacts/data/phone_hash_util.dart';
 import '../../contacts/presentation/find_contacts_screen.dart';
 import '../domain/auth_models.dart';
 import 'auth_controller.dart';
+import 'neira_captcha_widget.dart';
 
 class _AvatarPreset {
   const _AvatarPreset({
@@ -76,10 +78,11 @@ class _OnboardingWizardScreenState
     extends ConsumerState<OnboardingWizardScreen> {
   int _step = 0;
 
-  // Step 1: Phone + WhatsApp OTP
+  // Step 1: Phone + WhatsApp OTP + Anti-Bot CAPTCHA
   String _countryCode = '+62';
   final _phoneController = TextEditingController();
   final _otpController = TextEditingController();
+  final _captchaController = NeiraCaptchaController();
   bool _otpSent = false;
   int _resendCountdown = 0;
   Timer? _resendTimer;
@@ -114,6 +117,7 @@ class _OnboardingWizardScreenState
     _resendTimer?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
+    _captchaController.dispose();
     _displayNameController.dispose();
     _usernameController.dispose();
     _emailController.dispose();
@@ -179,6 +183,13 @@ class _OnboardingWizardScreenState
 
   Future<void> _sendOtp() async {
     setState(() => _localValidationError = null);
+    if (!_captchaController.hasInput) {
+      setState(() {
+        _localValidationError =
+            'Please solve the security CAPTCHA before requesting WhatsApp OTP.';
+      });
+      return;
+    }
     final String e164;
     try {
       e164 = _resolveCandidatePhone();
@@ -192,9 +203,22 @@ class _OnboardingWizardScreenState
 
     final result = await ref
         .read(authControllerProvider.notifier)
-        .requestWhatsAppOtp(phone: e164);
+        .requestWhatsAppOtp(
+          phone: e164,
+          captchaToken: _captchaController.captchaToken,
+          captchaChallengeId: _captchaController.captchaToken == null
+              ? _captchaController.challengeId
+              : null,
+          captchaAnswer: _captchaController.captchaToken == null
+              ? _captchaController.typedAnswer
+              : null,
+        );
 
-    if (!mounted || result == null) return;
+    if (!mounted) return;
+    if (result == null) {
+      _captchaController.resetAndRefresh();
+      return;
+    }
     setState(() {
       _otpSent = true;
       _verifiedPhoneE164 = result.phone;
@@ -513,6 +537,11 @@ class _OnboardingWizardScreenState
           ],
         ),
         const SizedBox(height: 14),
+        NeiraCaptchaWidget(
+          purpose: 'REGISTER',
+          controller: _captchaController,
+        ),
+        const SizedBox(height: 14),
         FilledButton.icon(
           key: const Key('onboarding_send_otp_btn'),
           onPressed: (isLoading || _resendCountdown > 0) ? null : _sendOtp,
@@ -781,7 +810,12 @@ class _OnboardingWizardScreenState
           'Import your phone contacts to quickly discover and follow friends before opening your For You feed.',
           style: TextStyle(color: NeiraTheme.mutedSlate, height: 1.4),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
+        const NeiraIllustrationBanner(
+          assetPath: NeiraAssets.contactsFriends,
+          height: 132,
+        ),
+        const SizedBox(height: 16),
         const ContactDiscoveryPanel(),
         const SizedBox(height: 24),
         FilledButton.icon(

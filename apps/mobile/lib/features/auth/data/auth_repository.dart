@@ -1,30 +1,123 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/client_boot_token_store.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/storage/token_storage.dart';
+import '../../security/domain/security_models.dart';
 import '../domain/auth_models.dart';
 import 'google_sign_in_service.dart';
+
+class LoginOutcome {
+  const LoginOutcome({
+    this.user,
+    this.twoFactorChallenge,
+  });
+
+  final NeiraUser? user;
+  final TwoFactorChallenge? twoFactorChallenge;
+
+  bool get requiresTwoFactor => twoFactorChallenge != null;
+}
 
 class AuthRepository {
   AuthRepository({
     required this.dio,
     required this.tokenStorage,
     required this.googleIdTokenProvider,
+    required this.bootTokenStore,
   });
 
   final Dio dio;
   final TokenStorage tokenStorage;
   final GoogleIdTokenProvider googleIdTokenProvider;
+  final ClientBootTokenStore bootTokenStore;
+
+  /// Acquires an anti-crawler signed boot token (`X-Neira-Client-Token`) during splash boot.
+  Future<String> acquireClientBootToken({
+    String platform = 'ANDROID',
+    String appVersion = '1.0.0',
+  }) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        '/auth/client-token',
+        data: {
+          'deviceId': bootTokenStore.deviceId,
+          'platform': platform,
+          'appVersion': appVersion,
+        },
+      );
+      final data = res.data?['data'] as Map<String, dynamic>;
+      final token = data['clientToken'] as String;
+      final expiresInSec = (data['expiresInSec'] as num?)?.toInt() ?? 900;
+      bootTokenStore.save(token: token, expiresInSec: expiresInSec);
+      return token;
+    } on DioException catch (e) {
+      throw Exception(
+        _extractErrorMessage(e, 'Unable to obtain anti-bot client attestation'),
+      );
+    }
+  }
+
+  Future<CaptchaChallengeData> requestCaptchaChallenge({
+    required String purpose,
+  }) async {
+    try {
+      if (!bootTokenStore.hasValidToken) {
+        try {
+          await acquireClientBootToken();
+        } catch (_) {
+          // Proceed; server will respond with clear error if offline
+        }
+      }
+      final res = await dio.post<Map<String, dynamic>>(
+        '/auth/captcha/challenge',
+        data: {'purpose': purpose},
+      );
+      final data = res.data?['data'] as Map<String, dynamic>;
+      return CaptchaChallengeData.fromJson(data);
+    } on DioException catch (e) {
+      throw Exception(
+        _extractErrorMessage(e, 'Failed to load CAPTCHA challenge'),
+      );
+    }
+  }
+
+  Future<CaptchaVerifiedResult> verifyCaptcha({
+    required String challengeId,
+    required String answer,
+  }) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        '/auth/captcha/verify',
+        data: {'challengeId': challengeId, 'answer': answer},
+      );
+      final data = res.data?['data'] as Map<String, dynamic>;
+      return CaptchaVerifiedResult.fromJson(data);
+    } on DioException catch (e) {
+      throw Exception(
+        _extractErrorMessage(e, 'Incorrect security code; please try again'),
+      );
+    }
+  }
 
   Future<OtpRequestResult> requestWhatsAppOtp({
     required String phone,
     String purpose = 'REGISTER',
+    String? captchaToken,
+    String? captchaChallengeId,
+    String? captchaAnswer,
   }) async {
     try {
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/otp/request',
-        data: {'phone': phone, 'purpose': purpose},
+        data: {
+          'phone': phone,
+          'purpose': purpose,
+          'captchaToken': ?captchaToken,
+          'captchaChallengeId': ?captchaChallengeId,
+          'captchaAnswer': ?captchaAnswer,
+        },
       );
       final data = res.data?['data'] as Map<String, dynamic>;
       return OtpRequestResult.fromJson(data);
@@ -50,18 +143,112 @@ class AuthRepository {
     }
   }
 
-  Future<NeiraUser> login({
+  Future<LoginOutcome> loginWithOutcome({
     required String identifier,
     required String password,
+    String? captchaToken,
+    String? captchaChallengeId,
+    String? captchaAnswer,
   }) async {
     try {
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/login',
-        data: {'identifier': identifier, 'password': password},
+        data: {
+          'identifier': identifier,
+          'password': password,
+          'captchaToken': ?captchaToken,
+          'captchaChallengeId': ?captchaChallengeId,
+          'captchaAnswer': ?captchaAnswer,
+        },
+      );
+      final data = res.data?['data'] as Map<String, dynamic>;
+      if (data['requiresTwoFactor'] == true) {
+        return LoginOutcome(
+          twoFactorChallenge: TwoFactorChallenge.fromJson(data),
+        );
+      }
+      final user = await _persistAuthData(data);
+      return LoginOutcome(user: user);
+    } on DioException catch (e) {
+      throw Exception(_extractErrorMessage(e, 'Sign in failed'));
+    }
+  }
+
+  Future<NeiraUser> login({
+    required String identifier,
+    required String password,
+    String? captchaToken,
+  }) async {
+    final outcome = await loginWithOutcome(
+      identifier: identifier,
+      password: password,
+      captchaToken: captchaToken,
+    );
+    if (outcome.user == null) {
+      throw Exception('Two-factor authentication required');
+    }
+    return outcome.user!;
+  }
+
+  Future<NeiraUser> verifyTwoFactorLogin({
+    required String twoFactorChallengeToken,
+    required String code,
+  }) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        '/auth/2fa/verify-login',
+        data: {
+          'twoFactorChallengeToken': twoFactorChallengeToken,
+          'code': code,
+        },
       );
       return _persistAuthData(res.data!['data'] as Map<String, dynamic>);
     } on DioException catch (e) {
-      throw Exception(_extractErrorMessage(e, 'Sign in failed'));
+      throw Exception(_extractErrorMessage(e, 'Invalid 2FA verification code'));
+    }
+  }
+
+  Future<ForgotPasswordRequestResult> requestPasswordReset({
+    required String identifier,
+    String? captchaToken,
+    String? captchaChallengeId,
+    String? captchaAnswer,
+  }) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        '/auth/forgot-password/request',
+        data: {
+          'identifier': identifier,
+          'captchaToken': ?captchaToken,
+          'captchaChallengeId': ?captchaChallengeId,
+          'captchaAnswer': ?captchaAnswer,
+        },
+      );
+      final data = res.data?['data'] as Map<String, dynamic>;
+      return ForgotPasswordRequestResult.fromJson(data);
+    } on DioException catch (e) {
+      throw Exception(
+        _extractErrorMessage(e, 'Failed to start password reset'),
+      );
+    }
+  }
+
+  Future<void> resetPassword({
+    required String phone,
+    required String code,
+    required String newPassword,
+  }) async {
+    try {
+      await dio.post<Map<String, dynamic>>(
+        '/auth/forgot-password/reset',
+        data: {
+          'phone': phone,
+          'code': code,
+          'newPassword': newPassword,
+        },
+      );
+    } on DioException catch (e) {
+      throw Exception(_extractErrorMessage(e, 'Failed to reset password'));
     }
   }
 
@@ -74,6 +261,7 @@ class AuthRepository {
     String? email,
     String? avatarUrl,
     String? googleSignupToken,
+    String? captchaToken,
   }) async {
     try {
       final trimmedEmail = email?.trim();
@@ -91,6 +279,7 @@ class AuthRepository {
           if (trimmedAvatar != null && trimmedAvatar.isNotEmpty)
             'avatarUrl': trimmedAvatar,
           'googleSignupToken': ?googleSignupToken,
+          'captchaToken': ?captchaToken,
         },
       );
       return _persistAuthData(res.data!['data'] as Map<String, dynamic>);
@@ -162,6 +351,9 @@ class AuthRepository {
     }
   }
 
+  Future<NeiraUser> persistAuthPayload(Map<String, dynamic> data) =>
+      _persistAuthData(data);
+
   Future<NeiraUser> _persistAuthData(Map<String, dynamic> data) async {
     final tokens = data['tokens'] as Map<String, dynamic>;
     final userJson = data['user'] as Map<String, dynamic>;
@@ -193,5 +385,6 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
     dio: ref.watch(dioProvider),
     tokenStorage: ref.watch(tokenStorageProvider),
     googleIdTokenProvider: ref.watch(googleIdTokenProvider),
+    bootTokenStore: ref.watch(clientBootTokenStoreProvider),
   );
 });

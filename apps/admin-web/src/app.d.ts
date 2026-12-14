@@ -4,6 +4,7 @@ declare global {
   namespace App {
     interface Locals {
       access: AdminAccessContext | null;
+      adminToken: string | null;
     }
   }
 }

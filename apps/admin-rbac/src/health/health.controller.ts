@@ -3,7 +3,9 @@ import type { Response } from 'express';
 import Redis from 'ioredis';
 import { buildLivenessPayload, runReadinessChecks } from '@neira/common';
 import { adminDbPool } from '../db/client';
+import { PublicAdmin } from '../rbac/admin-auth.guard';
 
+@PublicAdmin()
 @Controller('health')
 export class HealthController {
   private readonly redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';

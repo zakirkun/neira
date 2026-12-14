@@ -6,6 +6,8 @@ import { StorageService } from './common/storage.service';
 import { RabbitMqService } from './common/rabbitmq.service';
 import { AuthService } from './auth/auth.service';
 import { OtpService } from './auth/otp.service';
+import { CaptchaService } from './auth/captcha.service';
+import { SecurityService } from './auth/security.service';
 import { AuthController } from './auth/auth.controller';
 import { UsersService } from './users/users.service';
 import { ContactsService } from './users/contacts.service';
@@ -25,6 +27,8 @@ import { PlacesService } from './places/places.service';
 import { PlacesController } from './places/places.controller';
 import { DmService } from './dm/dm.service';
 import { DmController } from './dm/dm.controller';
+import { AdminContentService } from './admin/admin-content.service';
+import { AdminContentController } from './admin/admin-content.controller';
 
 @Module({
   controllers: [
@@ -38,6 +42,7 @@ import { DmController } from './dm/dm.controller';
     NotificationsController,
     PlacesController,
     DmController,
+    AdminContentController,
   ],
   providers: [
     RedisService,
@@ -45,6 +50,8 @@ import { DmController } from './dm/dm.controller';
     RabbitMqService,
     AuthService,
     OtpService,
+    CaptchaService,
+    SecurityService,
     UsersService,
     ContactsService,
     VideosService,
@@ -55,6 +62,7 @@ import { DmController } from './dm/dm.controller';
     NotificationsService,
     PlacesService,
     DmService,
+    AdminContentService,
   ],
 })
 export class AppModule implements OnModuleInit {
@@ -64,6 +72,7 @@ export class AppModule implements OnModuleInit {
     private readonly rabbitmq: RabbitMqService,
     private readonly videosService: VideosService,
     private readonly notificationsService: NotificationsService,
+    private readonly adminContentService: AdminContentService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -90,6 +99,12 @@ export class AppModule implements OnModuleInit {
             entityType: 'VIDEO',
             entityId: payload.videoId,
           }),
+      });
+      await this.rabbitmq.subscribeModerationEvents({
+        onVideoRemoved: (p) => this.adminContentService.applyVideoRemoved(p),
+        onVideoShadowRestricted: (p) => this.adminContentService.applyVideoShadowRestricted(p),
+        onUserSuspended: (p) => this.adminContentService.applyUserStatusChange(p),
+        onSoundMuted: (p) => this.adminContentService.applySoundMuted(p),
       });
     } catch (err) {
       this.logger.warn({ err }, 'RabbitMQ event subscriptions deferred (broker unavailable)');

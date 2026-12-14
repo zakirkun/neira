@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import { LogOut } from '@lucide/svelte';
   import type { MenuNode, MenuSectionGroup } from '@neira/contracts';
   import { getLucideIcon } from '$lib/config/icons';
 
@@ -38,7 +39,9 @@
   class="flex h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-4"
 >
   <div class="mb-6 flex items-center gap-2.5 px-2">
-    <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
+    <div
+      class="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground"
+    >
       N
     </div>
     <div>
@@ -66,14 +69,43 @@
               <Icon class="h-4 w-4 shrink-0" />
               <span class="truncate">{item.label}</span>
             </a>
+
+            {#if item.children && item.children.length > 0}
+              <div class="ml-4 space-y-0.5 border-l border-sidebar-border pl-2.5">
+                {#each item.children as child (child.id)}
+                  {@const ChildIcon = getLucideIcon(child.iconKey)}
+                  {@const childActive = page.url.pathname === child.routePath}
+                  <a
+                    href={child.routePath}
+                    class="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors {childActive
+                      ? 'bg-primary/15 text-primary'
+                      : 'text-muted hover:bg-sidebar-accent hover:text-foreground'}"
+                  >
+                    <ChildIcon class="h-3.5 w-3.5 shrink-0" />
+                    <span class="truncate">{child.label}</span>
+                  </a>
+                {/each}
+              </div>
+            {/if}
           {/each}
         </div>
       </div>
     {/each}
   </nav>
 
-  <div class="mt-4 border-t border-sidebar-border pt-3 px-2">
-    <div class="truncate text-xs font-medium text-foreground">{adminName}</div>
-    <div class="truncate text-[11px] text-muted">{roles.join(', ')}</div>
+  <div class="mt-4 flex items-center justify-between gap-2 border-t border-sidebar-border px-2 pt-3">
+    <div class="min-w-0">
+      <div class="truncate text-xs font-medium text-foreground">{adminName}</div>
+      <div class="truncate text-[11px] text-muted">{roles.join(', ') || 'staff'}</div>
+    </div>
+    <form method="POST" action="/logout">
+      <button
+        type="submit"
+        title="Sign Out"
+        class="rounded-md p-1.5 text-muted transition-colors hover:bg-sidebar-accent hover:text-rose-300"
+      >
+        <LogOut class="h-4 w-4" />
+      </button>
+    </form>
   </div>
 </aside>

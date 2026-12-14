@@ -45,6 +45,15 @@ export class DownstreamClientService {
     if (req.headers.authorization) {
       headers.authorization = req.headers.authorization;
     }
+    if (typeof req.headers['x-admin-token'] === 'string') {
+      headers['x-admin-token'] = req.headers['x-admin-token'];
+    }
+    if (typeof req.headers['x-admin-actor-id'] === 'string') {
+      headers['x-admin-actor-id'] = req.headers['x-admin-actor-id'];
+    }
+    if (typeof req.headers['user-agent'] === 'string') {
+      headers['user-agent'] = req.headers['user-agent'];
+    }
 
     try {
       const upstream = await fetch(url, {

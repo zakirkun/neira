@@ -1,6 +1,16 @@
+import { eq } from 'drizzle-orm';
 import { DEFAULT_SEED_MENUS, PERMISSIONS, type PermissionCode } from '@neira/contracts';
 import { adminDb, adminDbPool } from './client';
-import { menuPermissions, menus, permissions, rolePermissions, roles } from './schema';
+import {
+  adminUserRoles,
+  adminUsers,
+  menuPermissions,
+  menus,
+  permissions,
+  rolePermissions,
+  roles,
+} from './schema';
+import { hashAdminPassword } from '../common/admin-security.util';
 
 const SEED_ROLES: Array<{
   code: string;
@@ -103,6 +113,7 @@ async function seed() {
     permissionIdByCode.set(row.code, row.id);
   }
 
+  const roleIdByCode = new Map<string, string>();
   for (const roleSeed of SEED_ROLES) {
     const [roleRow] = await adminDb
       .insert(roles)
@@ -117,6 +128,8 @@ async function seed() {
         set: { name: roleSeed.name, description: roleSeed.description },
       })
       .returning({ id: roles.id });
+
+    roleIdByCode.set(roleSeed.code, roleRow.id);
 
     for (const permCode of roleSeed.permissionCodes) {
       const permId = permissionIdByCode.get(permCode);
@@ -159,6 +172,56 @@ async function seed() {
       await adminDb
         .insert(menuPermissions)
         .values({ menuId: menuRow.id, permissionId: permId })
+        .onConflictDoNothing();
+    }
+  }
+
+  // Seed default Super Admin & Moderator accounts idempotently
+  const seedStaff = [
+    {
+      email: process.env.ADMIN_SEED_EMAIL ?? 'ops@neira.app',
+      password: process.env.ADMIN_SEED_PASSWORD ?? 'NeiraAdmin#2026!',
+      fullName: 'Neira Super Admin',
+      isSuperAdmin: true,
+      roleCode: 'super_admin',
+    },
+    {
+      email: 'mod@neira.app',
+      password: process.env.ADMIN_MOD_SEED_PASSWORD ?? 'NeiraMod#2026!',
+      fullName: 'Banda Trust Moderator',
+      isSuperAdmin: false,
+      roleCode: 'moderator',
+    },
+  ];
+
+  for (const staff of seedStaff) {
+    const existing = await adminDb
+      .select({ id: adminUsers.id })
+      .from(adminUsers)
+      .where(eq(adminUsers.email, staff.email))
+      .limit(1);
+
+    let staffId = existing[0]?.id;
+    if (!staffId) {
+      const passwordHash = await hashAdminPassword(staff.password);
+      const [inserted] = await adminDb
+        .insert(adminUsers)
+        .values({
+          email: staff.email,
+          passwordHash,
+          fullName: staff.fullName,
+          isSuperAdmin: staff.isSuperAdmin,
+          isActive: true,
+        })
+        .returning({ id: adminUsers.id });
+      staffId = inserted.id;
+    }
+
+    const roleId = roleIdByCode.get(staff.roleCode);
+    if (roleId && staffId) {
+      await adminDb
+        .insert(adminUserRoles)
+        .values({ adminUserId: staffId, roleId })
         .onConflictDoNothing();
     }
   }

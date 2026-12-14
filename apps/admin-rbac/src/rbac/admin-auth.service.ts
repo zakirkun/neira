@@ -1,0 +1,344 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { eq, inArray } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  filterMenuTreeByPermissions,
+  PERMISSIONS,
+  type AdminAccessContext,
+  type AdminLoginResponseDto,
+  type AdminStaffSummaryDto,
+  type PermissionCode,
+} from '@neira/contracts';
+import { adminDb } from '../db/client';
+import {
+  adminUserRoles,
+  adminUsers,
+  menuPermissions,
+  menus,
+  permissions,
+  rolePermissions,
+  roles,
+} from '../db/schema';
+import { AdminRedisService } from '../common/admin-redis.service';
+import {
+  hashAdminPassword,
+  parseWithSchema,
+  signAdminToken,
+  verifyAdminPassword,
+} from '../common/admin-security.util';
+import { AuditService } from '../audit/audit.service';
+import { buildHierarchicalMenuTree } from './rbac.util';
+
+const adminLoginSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(1).max(128),
+});
+
+const createStaffSchema = z.object({
+  email: z.string().trim().email().max(255),
+  password: z.string().min(8).max(128),
+  fullName: z.string().trim().min(2).max(120),
+  isSuperAdmin: z.boolean().default(false),
+  roleIds: z.array(z.string().uuid()).default([]),
+});
+
+const assignStaffRolesSchema = z.object({
+  roleIds: z.array(z.string().uuid()),
+});
+
+@Injectable()
+export class AdminAuthService {
+  constructor(
+    private readonly redis: AdminRedisService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async login(
+    rawBody: unknown,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<AdminLoginResponseDto> {
+    const dto = parseWithSchema(adminLoginSchema, rawBody);
+    const email = dto.email.toLowerCase();
+
+    const [admin] = await adminDb
+      .select()
+      .from(adminUsers)
+      .where(eq(adminUsers.email, email))
+      .limit(1);
+
+    if (!admin) {
+      throw new UnauthorizedException({
+        code: 'ADMIN_INVALID_CREDENTIALS',
+        message: 'Invalid admin email or password',
+      });
+    }
+
+    if (!admin.isActive) {
+      throw new ForbiddenException({
+        code: 'ADMIN_ACCOUNT_DISABLED',
+        message: 'This staff account has been deactivated',
+      });
+    }
+
+    const ok = await verifyAdminPassword(admin.passwordHash, dto.password);
+    if (!ok) {
+      throw new UnauthorizedException({
+        code: 'ADMIN_INVALID_CREDENTIALS',
+        message: 'Invalid admin email or password',
+      });
+    }
+
+    await adminDb
+      .update(adminUsers)
+      .set({ lastLoginAt: new Date(), updatedAt: new Date() })
+      .where(eq(adminUsers.id, admin.id));
+
+    await this.redis.invalidateAdminAccess(admin.id);
+    const access = await this.resolveAccessContext(admin.id);
+    const signed = signAdminToken({
+      adminId: admin.id,
+      email: admin.email,
+      isSuperAdmin: admin.isSuperAdmin,
+    });
+
+    await this.audit.record({
+      adminUserId: admin.id,
+      action: 'ADMIN_LOGIN',
+      targetType: 'ADMIN_USER',
+      targetId: admin.id,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    return {
+      accessToken: signed.token,
+      expiresInSec: signed.expiresInSec,
+      access,
+    };
+  }
+
+  /**
+   * Resolves an admin's live roles, permissions, and hierarchical filtered menu tree
+   * with Redis caching (5-minute TTL, instantly invalidated on role/menu/staff mutations).
+   */
+  async resolveAccessContext(adminId: string): Promise<AdminAccessContext> {
+    const cached = await this.redis.getCachedAccess(adminId);
+    if (cached) return cached;
+
+    const [admin] = await adminDb
+      .select()
+      .from(adminUsers)
+      .where(eq(adminUsers.id, adminId))
+      .limit(1);
+
+    if (!admin || !admin.isActive) {
+      throw new UnauthorizedException({
+        code: 'ADMIN_SESSION_INVALID',
+        message: 'Admin session is invalid or inactive',
+      });
+    }
+
+    const assignedRoles = await adminDb
+      .select({ id: roles.id, code: roles.code })
+      .from(adminUserRoles)
+      .innerJoin(roles, eq(adminUserRoles.roleId, roles.id))
+      .where(eq(adminUserRoles.adminUserId, adminId));
+
+    const roleIds = assignedRoles.map((r) => r.id);
+    const roleCodes = assignedRoles.map((r) => r.code);
+
+    const grantedSet = new Set<PermissionCode>();
+    if (admin.isSuperAdmin) {
+      for (const perm of Object.values(PERMISSIONS)) {
+        grantedSet.add(perm);
+      }
+    } else if (roleIds.length > 0) {
+      const permRows = await adminDb
+        .select({ code: permissions.code })
+        .from(rolePermissions)
+        .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
+        .where(inArray(rolePermissions.roleId, roleIds));
+
+      for (const row of permRows) {
+        grantedSet.add(row.code as PermissionCode);
+      }
+    }
+
+    const [allMenus, allMenuPerms] = await Promise.all([
+      adminDb.select().from(menus),
+      adminDb
+        .select({ menuId: menuPermissions.menuId, code: permissions.code })
+        .from(menuPermissions)
+        .innerJoin(permissions, eq(menuPermissions.permissionId, permissions.id)),
+    ]);
+
+    const permsByMenu = new Map<string, PermissionCode[]>();
+    for (const mp of allMenuPerms) {
+      const list = permsByMenu.get(mp.menuId) ?? [];
+      list.push(mp.code as PermissionCode);
+      permsByMenu.set(mp.menuId, list);
+    }
+
+    const fullTree = buildHierarchicalMenuTree(allMenus, permsByMenu);
+    const menuTree = filterMenuTreeByPermissions(fullTree, grantedSet, admin.isSuperAdmin);
+
+    const context: AdminAccessContext = {
+      admin: {
+        id: admin.id,
+        email: admin.email,
+        fullName: admin.fullName,
+        avatarUrl: admin.avatarUrl,
+        isSuperAdmin: admin.isSuperAdmin,
+      },
+      roles: roleCodes,
+      permissions: Array.from(grantedSet),
+      menuTree,
+    };
+
+    await this.redis.setCachedAccess(adminId, context);
+    return context;
+  }
+
+  async listStaff(): Promise<AdminStaffSummaryDto[]> {
+    const [staffRows, roleLinks] = await Promise.all([
+      adminDb.select().from(adminUsers),
+      adminDb
+        .select({
+          adminUserId: adminUserRoles.adminUserId,
+          roleId: roles.id,
+          roleCode: roles.code,
+          roleName: roles.name,
+        })
+        .from(adminUserRoles)
+        .innerJoin(roles, eq(adminUserRoles.roleId, roles.id)),
+    ]);
+
+    const rolesByStaff = new Map<string, Array<{ id: string; code: string; name: string }>>();
+    for (const link of roleLinks) {
+      const list = rolesByStaff.get(link.adminUserId) ?? [];
+      list.push({ id: link.roleId, code: link.roleCode, name: link.roleName });
+      rolesByStaff.set(link.adminUserId, list);
+    }
+
+    return staffRows.map((s) => ({
+      id: s.id,
+      email: s.email,
+      fullName: s.fullName,
+      avatarUrl: s.avatarUrl,
+      isActive: s.isActive,
+      isSuperAdmin: s.isSuperAdmin,
+      roles: rolesByStaff.get(s.id) ?? [],
+      lastLoginAt: s.lastLoginAt ? s.lastLoginAt.toISOString() : null,
+      createdAt: s.createdAt.toISOString(),
+    }));
+  }
+
+  async createStaff(
+    actorId: string,
+    rawBody: unknown,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<AdminStaffSummaryDto> {
+    const dto = parseWithSchema(createStaffSchema, rawBody);
+    const email = dto.email.toLowerCase();
+
+    const existing = await adminDb
+      .select({ id: adminUsers.id })
+      .from(adminUsers)
+      .where(eq(adminUsers.email, email))
+      .limit(1);
+
+    if (existing.length > 0) {
+      throw new ConflictException({
+        code: 'STAFF_EMAIL_EXISTS',
+        message: `Admin account "${email}" already exists`,
+      });
+    }
+
+    const passwordHash = await hashAdminPassword(dto.password);
+    const [created] = await adminDb
+      .insert(adminUsers)
+      .values({
+        email,
+        passwordHash,
+        fullName: dto.fullName,
+        isSuperAdmin: dto.isSuperAdmin,
+        isActive: true,
+      })
+      .returning();
+
+    if (dto.roleIds.length > 0) {
+      await adminDb
+        .insert(adminUserRoles)
+        .values(dto.roleIds.map((roleId) => ({ adminUserId: created.id, roleId })))
+        .onConflictDoNothing();
+    }
+
+    await this.audit.record({
+      adminUserId: actorId,
+      action: 'ADMIN_STAFF_CREATED',
+      targetType: 'ADMIN_USER',
+      targetId: created.id,
+      afterState: { email, fullName: dto.fullName, isSuperAdmin: dto.isSuperAdmin, roleIds: dto.roleIds },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    const staff = await this.listStaff();
+    return staff.find((s) => s.id === created.id)!;
+  }
+
+  async assignStaffRoles(
+    actorId: string,
+    staffId: string,
+    rawBody: unknown,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<AdminStaffSummaryDto> {
+    const dto = parseWithSchema(assignStaffRolesSchema, rawBody);
+
+    const [target] = await adminDb
+      .select()
+      .from(adminUsers)
+      .where(eq(adminUsers.id, staffId))
+      .limit(1);
+
+    if (!target) {
+      throw new NotFoundException({ code: 'STAFF_NOT_FOUND', message: 'Staff account not found' });
+    }
+
+    const prevRoles = await adminDb
+      .select({ roleId: adminUserRoles.roleId })
+      .from(adminUserRoles)
+      .where(eq(adminUserRoles.adminUserId, staffId));
+
+    await adminDb.transaction(async (tx) => {
+      await tx.delete(adminUserRoles).where(eq(adminUserRoles.adminUserId, staffId));
+      if (dto.roleIds.length > 0) {
+        await tx
+          .insert(adminUserRoles)
+          .values(dto.roleIds.map((roleId) => ({ adminUserId: staffId, roleId })))
+          .onConflictDoNothing();
+      }
+    });
+
+    await this.redis.invalidateAdminAccess(staffId);
+    await this.audit.record({
+      adminUserId: actorId,
+      action: 'ADMIN_STAFF_ROLES_UPDATED',
+      targetType: 'ADMIN_USER',
+      targetId: staffId,
+      beforeState: { roleIds: prevRoles.map((r) => r.roleId) },
+      afterState: { roleIds: dto.roleIds },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    const staff = await this.listStaff();
+    return staff.find((s) => s.id === staffId)!;
+  }
+}

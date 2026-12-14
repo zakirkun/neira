@@ -18,6 +18,11 @@ class ProfileScreen extends ConsumerWidget {
         title: Text(user != null ? '@${user.username}' : 'Creator Profile'),
         actions: [
           IconButton(
+            tooltip: 'Security (2FA & Passkeys)',
+            icon: const Icon(Icons.security_rounded),
+            onPressed: () => context.push('/security'),
+          ),
+          IconButton(
             tooltip: 'Find Friends from Contacts',
             icon: const Icon(Icons.person_add_alt_1_rounded),
             onPressed: () => context.push('/contacts/find'),
@@ -61,6 +66,13 @@ class ProfileScreen extends ConsumerWidget {
                   onPressed: () => context.push('/contacts/find'),
                   icon: const Icon(Icons.contacts_rounded),
                   label: const Text('Find Friends from Contacts'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  key: const Key('profile_security_btn'),
+                  onPressed: () => context.push('/security'),
+                  icon: const Icon(Icons.verified_user_rounded),
+                  label: const Text('Security · 2FA & Passkeys'),
                 ),
                 const SizedBox(height: 12),
                 if (user == null) ...[

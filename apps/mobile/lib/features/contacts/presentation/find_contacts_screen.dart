@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/assets/neira_assets.dart';
 import '../../../core/theme/neira_theme.dart';
 import '../data/contacts_repository.dart';
 import '../domain/matched_contact_user.dart';
@@ -305,7 +306,17 @@ class FindContactsScreen extends StatelessWidget {
       body: const SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.all(20),
-          child: ContactDiscoveryPanel(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NeiraIllustrationBanner(
+                assetPath: NeiraAssets.contactsFriends,
+                height: 148,
+              ),
+              SizedBox(height: 16),
+              ContactDiscoveryPanel(),
+            ],
+          ),
         ),
       ),
     );

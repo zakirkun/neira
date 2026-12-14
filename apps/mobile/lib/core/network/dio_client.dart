@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/env_config.dart';
 import '../storage/token_storage.dart';
 import 'auth_refresh_interceptor.dart';
+import 'client_boot_token_store.dart';
 
 final dioProvider = Provider<Dio>((ref) {
   final tokenStorage = ref.watch(tokenStorageProvider);
+  final bootTokenStore = ref.watch(clientBootTokenStoreProvider);
 
   final baseOptions = BaseOptions(
     baseUrl: EnvConfig.apiBaseUrl,
@@ -17,6 +19,7 @@ final dioProvider = Provider<Dio>((ref) {
     headers: const {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
+      'User-Agent': kNeiraUserAgent,
     },
   );
 
@@ -27,6 +30,10 @@ final dioProvider = Provider<Dio>((ref) {
     InterceptorsWrapper(
       onRequest: (options, handler) {
         options.headers['X-Request-Id'] = _generateCorrelationId();
+        final clientToken = bootTokenStore.activeToken;
+        if (clientToken != null && clientToken.isNotEmpty) {
+          options.headers[kClientBootTokenHeader] = clientToken;
+        }
         handler.next(options);
       },
     ),
