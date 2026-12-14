@@ -1,0 +1,120 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+import '../../../core/config/env_config.dart';
+import '../domain/dm_models.dart';
+
+class DmSocketService {
+  io.Socket? _socket;
+
+  final _incomingController = StreamController<DmMessageItem>.broadcast();
+  final _sentAckController = StreamController<Map<String, dynamic>>.broadcast();
+  final _typingController = StreamController<Map<String, dynamic>>.broadcast();
+  final _readReceiptController = StreamController<Map<String, dynamic>>.broadcast();
+
+  Stream<DmMessageItem> get incomingMessages => _incomingController.stream;
+  Stream<Map<String, dynamic>> get sentAcks => _sentAckController.stream;
+  Stream<Map<String, dynamic>> get typingEvents => _typingController.stream;
+  Stream<Map<String, dynamic>> get readReceipts => _readReceiptController.stream;
+
+  bool get isConnected => _socket?.connected == true;
+
+  void connect(String accessToken) {
+    disconnect();
+    _socket = io.io(
+      EnvConfig.wsBaseUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          .disableAutoConnect()
+          .setAuth({'token': accessToken})
+          .build(),
+    );
+
+    _socket!.on('dm:message', (data) {
+      if (data is Map) {
+        _incomingController.add(DmMessageItem.fromJson(Map<String, dynamic>.from(data)));
+      }
+    });
+
+    _socket!.on('dm:sent', (data) {
+      if (data is Map) {
+        _sentAckController.add(Map<String, dynamic>.from(data));
+      }
+    });
+
+    _socket!.on('dm:typing', (data) {
+      if (data is Map) {
+        _typingController.add(Map<String, dynamic>.from(data));
+      }
+    });
+
+    _socket!.on('dm:read_receipt', (data) {
+      if (data is Map) {
+        _readReceiptController.add(Map<String, dynamic>.from(data));
+      }
+    });
+
+    _socket!.connect();
+  }
+
+  void sendMessage({
+    required String clientMsgId,
+    String? conversationId,
+    String? recipientId,
+    String msgType = 'TEXT',
+    String? body,
+    String? sharedVideoId,
+  }) {
+    _socket?.emit('dm:send', {
+      'clientMsgId': clientMsgId,
+      'conversationId': ?conversationId,
+      'recipientId': ?recipientId,
+      'msgType': msgType,
+      'body': ?body,
+      'sharedVideoId': ?sharedVideoId,
+    });
+  }
+
+  void sendTyping({
+    required String conversationId,
+    required String recipientId,
+    required bool isTyping,
+  }) {
+    _socket?.emit('dm:typing', {
+      'conversationId': conversationId,
+      'recipientId': recipientId,
+      'isTyping': isTyping,
+    });
+  }
+
+  void sendReadReceipt({
+    required String conversationId,
+    required String lastReadMessageId,
+  }) {
+    _socket?.emit('dm:read', {
+      'conversationId': conversationId,
+      'lastReadMessageId': lastReadMessageId,
+    });
+  }
+
+  void disconnect() {
+    _socket?.dispose();
+    _socket = null;
+  }
+
+  void dispose() {
+    disconnect();
+    _incomingController.close();
+    _sentAckController.close();
+    _typingController.close();
+    _readReceiptController.close();
+  }
+}
+
+final dmSocketServiceProvider = Provider<DmSocketService>((ref) {
+  final svc = DmSocketService();
+  ref.onDispose(svc.dispose);
+  return svc;
+});

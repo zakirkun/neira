@@ -88,6 +88,14 @@ export class RabbitMqService implements OnModuleDestroy {
 
   async subscribeEngagementEvents(handlers: {
     onVideoLiked: (payload: { videoId: string; actorId: string; authorId: string }) => Promise<void>;
+    onRemixCreated?: (payload: {
+      videoId: string;
+      parentVideoId?: string | null;
+      replyCommentId?: string | null;
+      remixType: 'DUET' | 'STITCH' | 'VIDEO_REPLY';
+      actorId: string;
+      parentAuthorId: string;
+    }) => Promise<void>;
   }): Promise<void> {
     if (process.env.DISABLE_RABBITMQ === 'true') return;
     const { channel } = await this.getHandle();
@@ -103,6 +111,11 @@ export class RabbitMqService implements OnModuleDestroy {
       NEIRA_EVENTS_EXCHANGE,
       'engagement.#',
     );
+    await channel.bindQueue(
+      RABBITMQ_QUEUES.SOCIAL_ENGAGEMENT_EVENTS,
+      NEIRA_EVENTS_EXCHANGE,
+      ROUTING_KEYS.REMIX_CREATED,
+    );
 
     await channel.consume(
       RABBITMQ_QUEUES.SOCIAL_ENGAGEMENT_EVENTS,
@@ -113,6 +126,20 @@ export class RabbitMqService implements OnModuleDestroy {
           if (msg.fields.routingKey === ROUTING_KEYS.ENGAGEMENT_VIDEO_LIKED) {
             await handlers.onVideoLiked(
               envelope.payload as { videoId: string; actorId: string; authorId: string },
+            );
+          } else if (
+            msg.fields.routingKey === ROUTING_KEYS.REMIX_CREATED &&
+            handlers.onRemixCreated
+          ) {
+            await handlers.onRemixCreated(
+              envelope.payload as {
+                videoId: string;
+                parentVideoId?: string | null;
+                replyCommentId?: string | null;
+                remixType: 'DUET' | 'STITCH' | 'VIDEO_REPLY';
+                actorId: string;
+                parentAuthorId: string;
+              },
             );
           }
           channel.ack(msg);

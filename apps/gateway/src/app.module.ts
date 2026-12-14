@@ -13,6 +13,8 @@ import { SoundsGatewayController } from './routes/sounds.controller';
 import { EngagementGatewayController } from './routes/engagement.controller';
 import { DiscoveryGatewayController } from './routes/discovery.controller';
 import { NotificationsGatewayController } from './routes/notifications.controller';
+import { PlacesGatewayController } from './routes/places.controller';
+import { DmGatewayController } from './routes/dm.controller';
 import { MediaProxyService } from './media/media-proxy.service';
 import {
   MediaProxyController,
@@ -29,6 +31,8 @@ import {
     EngagementGatewayController,
     DiscoveryGatewayController,
     NotificationsGatewayController,
+    PlacesGatewayController,
+    DmGatewayController,
     MediaProxyController,
     MediaUploadProxyController,
   ],

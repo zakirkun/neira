@@ -19,6 +19,10 @@ import { SearchService } from './search/search.service';
 import { SearchController } from './search/search.controller';
 import { NotificationsService } from './notifications/notifications.service';
 import { NotificationsController } from './notifications/notifications.controller';
+import { PlacesService } from './places/places.service';
+import { PlacesController } from './places/places.controller';
+import { DmService } from './dm/dm.service';
+import { DmController } from './dm/dm.controller';
 
 @Module({
   controllers: [
@@ -30,6 +34,8 @@ import { NotificationsController } from './notifications/notifications.controlle
     EngagementController,
     SearchController,
     NotificationsController,
+    PlacesController,
+    DmController,
   ],
   providers: [
     RedisService,
@@ -43,6 +49,8 @@ import { NotificationsController } from './notifications/notifications.controlle
     EngagementService,
     SearchService,
     NotificationsService,
+    PlacesService,
+    DmService,
   ],
 })
 export class AppModule implements OnModuleInit {
@@ -67,6 +75,14 @@ export class AppModule implements OnModuleInit {
             recipientId: payload.authorId,
             actorId: payload.actorId,
             type: 'LIKE',
+            entityType: 'VIDEO',
+            entityId: payload.videoId,
+          }),
+        onRemixCreated: (payload) =>
+          this.notificationsService.create({
+            recipientId: payload.parentAuthorId,
+            actorId: payload.actorId,
+            type: payload.remixType,
             entityType: 'VIDEO',
             entityId: payload.videoId,
           }),

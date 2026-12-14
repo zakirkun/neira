@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/neira_theme.dart';
+import '../../creator_studio/presentation/studio_controller.dart';
 import '../data/engagement_repository.dart';
 
 class CommentsBottomSheet extends ConsumerStatefulWidget {
@@ -190,12 +192,44 @@ class _CommentsBottomSheetState extends ConsumerState<CommentsBottomSheet> {
                           const SizedBox(height: 3),
                           Text(c.body, style: const TextStyle(fontSize: 13.5)),
                           const SizedBox(height: 4),
-                          GestureDetector(
-                            onTap: () => setState(() => _replyingTo = c),
-                            child: Text(
-                              c.repliesCount > 0 ? 'Reply · ${c.repliesCount} replies' : 'Reply',
-                              style: const TextStyle(fontSize: 11.5, color: Colors.white54),
-                            ),
+                          Row(
+                            children: [
+                              GestureDetector(
+                                onTap: () => setState(() => _replyingTo = c),
+                                child: Text(
+                                  c.repliesCount > 0
+                                      ? 'Reply · ${c.repliesCount} replies'
+                                      : 'Reply',
+                                  style: const TextStyle(fontSize: 11.5, color: Colors.white54),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              GestureDetector(
+                                onTap: () {
+                                  ref
+                                      .read(studioControllerProvider.notifier)
+                                      .setOverlayText('Replying to @${c.authorUsername}: ${c.body}');
+                                  Navigator.of(context).pop();
+                                  context.go('/create');
+                                },
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.videocam_outlined,
+                                        size: 13, color: NeiraTheme.oceanTeal),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'Reply with Video',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: NeiraTheme.oceanTeal,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

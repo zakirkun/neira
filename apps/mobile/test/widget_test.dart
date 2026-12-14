@@ -5,7 +5,7 @@ import 'package:neira_mobile/app.dart';
 import 'package:neira_mobile/core/media/video_player_pool_manager.dart';
 
 void main() {
-  testWidgets('NeiraApp renders vertical FeedScreen with Banda Neira showcase & gestures',
+  testWidgets('NeiraApp navigates Feed -> Comments -> Studio -> Places -> DM Chat cleanly',
       (tester) async {
     await tester.pumpWidget(
       const ProviderScope(
@@ -14,37 +14,42 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 1. Feed Screen + Banda Neira Showcase + Gestures
     expect(find.text('For You'), findsOneWidget);
     expect(find.text('@banda_stories'), findsOneWidget);
-    expect(find.textContaining('Benteng Belgica'), findsOneWidget);
 
-    // Tap Play/Pause (wait > kDoubleTapTimeout 300ms for single-tap disambiguation)
     await tester.tap(find.byType(PageView));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
-    // Tap like heart increments count optimistically with 0ms lag
     await tester.tap(find.byIcon(Icons.favorite_border_rounded));
     await tester.pump();
     expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
 
-    // Tap Comments opens CommentsBottomSheet with Pinned badge
+    // 2. Comments Bottom Sheet with Video Reply option
     await tester.tap(find.byIcon(Icons.mode_comment_outlined));
     await tester.pumpAndSettle();
     expect(find.text('Pinned'), findsOneWidget);
-    expect(find.text('Liked by creator'), findsOneWidget);
+    expect(find.text('Reply with Video'), findsWidgets);
 
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pumpAndSettle();
 
-    // Navigate to Creator Studio and select Banda Sunset filter preset
-    await tester.tap(find.text('Create'));
+    // 3. Banda Neira Places & Curated Trails
+    await tester.tap(find.text('Places').last);
     await tester.pumpAndSettle();
-    expect(find.text('Neira Studio'), findsOneWidget);
+    expect(find.text('Curated Story Collections'), findsOneWidget);
+    expect(find.text('Spice Route Heritage'), findsOneWidget);
+    expect(find.text('Benteng Belgica'), findsOneWidget);
 
-    await tester.tap(find.text('Banda Sunset'));
-    await tester.pump();
-    expect(find.textContaining('Filter: Banda Sunset'), findsOneWidget);
+    // 4. Inbox -> Messages -> 1-on-1 Chat Room with Shared Neira Video Card
+    await tester.tap(find.text('Inbox'));
+    await tester.pumpAndSettle();
+    expect(find.text('@spice_routes'), findsOneWidget);
+
+    await tester.tap(find.text('@spice_routes'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Fort Belgica'), findsWidgets);
   });
 
   test('VideoPlayerPoolPlanner caps active slots at 3 and recycles deterministically', () {

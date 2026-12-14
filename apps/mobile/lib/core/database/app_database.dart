@@ -36,7 +36,23 @@ class RecentSearches extends Table {
   Set<Column<Object>> get primaryKey => {query};
 }
 
-@DriftDatabase(tables: [StudioDrafts, RecentSearches])
+class CachedDmMessages extends Table {
+  TextColumn get id => text()();
+  TextColumn get clientMsgId => text().nullable()();
+  TextColumn get conversationId => text()();
+  TextColumn get senderId => text()();
+  TextColumn get msgType => text().withDefault(const Constant('TEXT'))();
+  TextColumn get body => text().nullable()();
+  TextColumn get sharedVideoId => text().nullable()();
+  TextColumn get sharedVideoCaption => text().nullable()();
+  TextColumn get deliveryState => text().withDefault(const Constant('sent'))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DriftDatabase(tables: [StudioDrafts, RecentSearches, CachedDmMessages])
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
@@ -53,7 +69,17 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.inMemory() => AppDatabase(NativeDatabase.memory());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) => m.createAll(),
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.createTable(cachedDmMessages);
+          }
+        },
+      );
 
   Future<void> upsertDraft(StudioDraftsCompanion draft) async {
     await into(studioDrafts).insertOnConflictUpdate(draft);
@@ -88,6 +114,17 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> clearRecentSearches() async {
     await delete(recentSearches).go();
+  }
+
+  Future<void> upsertCachedMessage(CachedDmMessagesCompanion msg) async {
+    await into(cachedDmMessages).insertOnConflictUpdate(msg);
+  }
+
+  Future<List<CachedDmMessage>> listCachedMessages(String conversationId) {
+    return (select(cachedDmMessages)
+          ..where((t) => t.conversationId.equals(conversationId))
+          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+        .get();
   }
 }
 

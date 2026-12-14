@@ -39,6 +39,22 @@ export class VideosFeedGatewayController {
   }
 
   @OptionalAuth()
+  @Get('videos/:id/remixes')
+  getVideoRemixes(
+    @Param('id') id: string,
+    @Query('limit') limit: string | undefined,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: `/internal/videos/${encodeURIComponent(id)}/remixes`,
+      method: 'GET',
+      query: { limit },
+    });
+  }
+
+  @OptionalAuth()
   @Get('feed/fyp')
   getForYou(
     @Query('limit') limit: string | undefined,

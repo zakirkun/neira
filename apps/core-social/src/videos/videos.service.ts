@@ -19,6 +19,7 @@ import {
 import { socialDb } from '../db/client';
 import {
   bookmarks,
+  comments,
   follows,
   hashtags,
   places,
@@ -29,6 +30,7 @@ import {
   videos,
 } from '../db/schema';
 import { extractHashtags } from '../engagement/hashtag-parser.util';
+import { validateRemixRequest } from './remix.util';
 import { parseWithSchema } from '../auth/auth.validation';
 import { RedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
@@ -72,6 +74,35 @@ export class VideosService {
 
   async initUpload(authorId: string, rawBody: unknown): Promise<UploadInitResponseDto> {
     const dto = parseWithSchema(uploadInitSchema, rawBody);
+
+    if (dto.remixType !== 'NONE') {
+      let parentVideo = null;
+      if (dto.parentVideoId) {
+        const [p] = await socialDb
+          .select({
+            id: videos.id,
+            status: videos.status,
+            visibility: videos.visibility,
+            allowDuet: videos.allowDuet,
+            allowStitch: videos.allowStitch,
+            durationMs: videos.durationMs,
+          })
+          .from(videos)
+          .where(and(eq(videos.id, dto.parentVideoId), isNull(videos.deletedAt)))
+          .limit(1);
+        parentVideo = p ?? null;
+      }
+
+      const check = validateRemixRequest({
+        remixType: dto.remixType,
+        parentVideo,
+        replyCommentId: dto.replyCommentId,
+        remixMetadata: dto.remixMetadata,
+      });
+      if (!check.valid) {
+        throw new BadRequestException({ code: check.code, message: check.message });
+      }
+    }
 
     const [created] = await socialDb
       .insert(videos)
@@ -120,6 +151,13 @@ export class VideosService {
         .insert(videoHashtags)
         .values({ videoId: created.id, hashtagId: tagRow.id })
         .onConflictDoNothing();
+    }
+
+    if (dto.remixType === 'VIDEO_REPLY' && dto.replyCommentId) {
+      await socialDb
+        .update(comments)
+        .set({ videoReplyId: created.id })
+        .where(eq(comments.id, dto.replyCommentId));
     }
 
     const expiresInSec = 600;
@@ -214,6 +252,42 @@ export class VideosService {
       correlationId,
     );
 
+    if (video.remixType !== 'NONE' && (video.parentVideoId || video.replyCommentId)) {
+      let parentAuthorId: string | null = null;
+      if (video.parentVideoId) {
+        const [parent] = await socialDb
+          .select({ authorId: videos.authorId })
+          .from(videos)
+          .where(eq(videos.id, video.parentVideoId))
+          .limit(1);
+        parentAuthorId = parent?.authorId ?? null;
+      } else if (video.replyCommentId) {
+        const [comment] = await socialDb
+          .select({ authorId: comments.authorId })
+          .from(comments)
+          .where(eq(comments.id, video.replyCommentId))
+          .limit(1);
+        parentAuthorId = comment?.authorId ?? null;
+      }
+
+      if (parentAuthorId) {
+        await this.rabbitmq
+          .publish(
+            ROUTING_KEYS.REMIX_CREATED,
+            {
+              videoId: video.id,
+              parentVideoId: video.parentVideoId,
+              replyCommentId: video.replyCommentId,
+              remixType: video.remixType,
+              actorId: authorId,
+              parentAuthorId,
+            },
+            correlationId,
+          )
+          .catch(() => undefined);
+      }
+    }
+
     return {
       videoId: video.id,
       status: 'PROCESSING',
@@ -305,6 +379,32 @@ export class VideosService {
       .catch(() => undefined);
 
     return items[0];
+  }
+
+  async getVideoRemixes(
+    parentVideoId: string,
+    viewerId?: string,
+    limitRaw = 20,
+  ): Promise<VideoFeedItemDto[]> {
+    const limit = Math.min(Math.max(1, limitRaw), 50);
+    const rows = await socialDb
+      .select({ id: videos.id })
+      .from(videos)
+      .where(
+        and(
+          eq(videos.parentVideoId, parentVideoId),
+          eq(videos.status, 'PUBLISHED'),
+          eq(videos.visibility, 'PUBLIC'),
+          isNull(videos.deletedAt),
+        ),
+      )
+      .orderBy(desc(videos.likesCount), desc(videos.publishedAt))
+      .limit(limit);
+
+    return this.hydrateVideos(
+      rows.map((r) => r.id),
+      viewerId,
+    );
   }
 
   async getForYouFeed(

@@ -1051,11 +1051,648 @@ class RecentSearchesCompanion extends UpdateCompanion<RecentSearche> {
   }
 }
 
+class $CachedDmMessagesTable extends CachedDmMessages
+    with TableInfo<$CachedDmMessagesTable, CachedDmMessage> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CachedDmMessagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta(
+    'clientMsgId',
+  );
+  @override
+  late final GeneratedColumn<String> clientMsgId = GeneratedColumn<String>(
+    'client_msg_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _senderIdMeta = const VerificationMeta(
+    'senderId',
+  );
+  @override
+  late final GeneratedColumn<String> senderId = GeneratedColumn<String>(
+    'sender_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _msgTypeMeta = const VerificationMeta(
+    'msgType',
+  );
+  @override
+  late final GeneratedColumn<String> msgType = GeneratedColumn<String>(
+    'msg_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('TEXT'),
+  );
+  static const VerificationMeta _bodyMeta = const VerificationMeta('body');
+  @override
+  late final GeneratedColumn<String> body = GeneratedColumn<String>(
+    'body',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sharedVideoIdMeta = const VerificationMeta(
+    'sharedVideoId',
+  );
+  @override
+  late final GeneratedColumn<String> sharedVideoId = GeneratedColumn<String>(
+    'shared_video_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sharedVideoCaptionMeta =
+      const VerificationMeta('sharedVideoCaption');
+  @override
+  late final GeneratedColumn<String> sharedVideoCaption =
+      GeneratedColumn<String>(
+        'shared_video_caption',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _deliveryStateMeta = const VerificationMeta(
+    'deliveryState',
+  );
+  @override
+  late final GeneratedColumn<String> deliveryState = GeneratedColumn<String>(
+    'delivery_state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('sent'),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    clientMsgId,
+    conversationId,
+    senderId,
+    msgType,
+    body,
+    sharedVideoId,
+    sharedVideoCaption,
+    deliveryState,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'cached_dm_messages';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CachedDmMessage> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('client_msg_id')) {
+      context.handle(
+        _clientMsgIdMeta,
+        clientMsgId.isAcceptableOrUnknown(
+          data['client_msg_id']!,
+          _clientMsgIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('sender_id')) {
+      context.handle(
+        _senderIdMeta,
+        senderId.isAcceptableOrUnknown(data['sender_id']!, _senderIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_senderIdMeta);
+    }
+    if (data.containsKey('msg_type')) {
+      context.handle(
+        _msgTypeMeta,
+        msgType.isAcceptableOrUnknown(data['msg_type']!, _msgTypeMeta),
+      );
+    }
+    if (data.containsKey('body')) {
+      context.handle(
+        _bodyMeta,
+        body.isAcceptableOrUnknown(data['body']!, _bodyMeta),
+      );
+    }
+    if (data.containsKey('shared_video_id')) {
+      context.handle(
+        _sharedVideoIdMeta,
+        sharedVideoId.isAcceptableOrUnknown(
+          data['shared_video_id']!,
+          _sharedVideoIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('shared_video_caption')) {
+      context.handle(
+        _sharedVideoCaptionMeta,
+        sharedVideoCaption.isAcceptableOrUnknown(
+          data['shared_video_caption']!,
+          _sharedVideoCaptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('delivery_state')) {
+      context.handle(
+        _deliveryStateMeta,
+        deliveryState.isAcceptableOrUnknown(
+          data['delivery_state']!,
+          _deliveryStateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  CachedDmMessage map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CachedDmMessage(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      clientMsgId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_msg_id'],
+      ),
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      senderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender_id'],
+      )!,
+      msgType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}msg_type'],
+      )!,
+      body: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}body'],
+      ),
+      sharedVideoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}shared_video_id'],
+      ),
+      sharedVideoCaption: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}shared_video_caption'],
+      ),
+      deliveryState: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}delivery_state'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CachedDmMessagesTable createAlias(String alias) {
+    return $CachedDmMessagesTable(attachedDatabase, alias);
+  }
+}
+
+class CachedDmMessage extends DataClass implements Insertable<CachedDmMessage> {
+  final String id;
+  final String? clientMsgId;
+  final String conversationId;
+  final String senderId;
+  final String msgType;
+  final String? body;
+  final String? sharedVideoId;
+  final String? sharedVideoCaption;
+  final String deliveryState;
+  final DateTime createdAt;
+  const CachedDmMessage({
+    required this.id,
+    this.clientMsgId,
+    required this.conversationId,
+    required this.senderId,
+    required this.msgType,
+    this.body,
+    this.sharedVideoId,
+    this.sharedVideoCaption,
+    required this.deliveryState,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || clientMsgId != null) {
+      map['client_msg_id'] = Variable<String>(clientMsgId);
+    }
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['sender_id'] = Variable<String>(senderId);
+    map['msg_type'] = Variable<String>(msgType);
+    if (!nullToAbsent || body != null) {
+      map['body'] = Variable<String>(body);
+    }
+    if (!nullToAbsent || sharedVideoId != null) {
+      map['shared_video_id'] = Variable<String>(sharedVideoId);
+    }
+    if (!nullToAbsent || sharedVideoCaption != null) {
+      map['shared_video_caption'] = Variable<String>(sharedVideoCaption);
+    }
+    map['delivery_state'] = Variable<String>(deliveryState);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  CachedDmMessagesCompanion toCompanion(bool nullToAbsent) {
+    return CachedDmMessagesCompanion(
+      id: Value(id),
+      clientMsgId: clientMsgId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(clientMsgId),
+      conversationId: Value(conversationId),
+      senderId: Value(senderId),
+      msgType: Value(msgType),
+      body: body == null && nullToAbsent ? const Value.absent() : Value(body),
+      sharedVideoId: sharedVideoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sharedVideoId),
+      sharedVideoCaption: sharedVideoCaption == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sharedVideoCaption),
+      deliveryState: Value(deliveryState),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory CachedDmMessage.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CachedDmMessage(
+      id: serializer.fromJson<String>(json['id']),
+      clientMsgId: serializer.fromJson<String?>(json['clientMsgId']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      senderId: serializer.fromJson<String>(json['senderId']),
+      msgType: serializer.fromJson<String>(json['msgType']),
+      body: serializer.fromJson<String?>(json['body']),
+      sharedVideoId: serializer.fromJson<String?>(json['sharedVideoId']),
+      sharedVideoCaption: serializer.fromJson<String?>(
+        json['sharedVideoCaption'],
+      ),
+      deliveryState: serializer.fromJson<String>(json['deliveryState']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'clientMsgId': serializer.toJson<String?>(clientMsgId),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'senderId': serializer.toJson<String>(senderId),
+      'msgType': serializer.toJson<String>(msgType),
+      'body': serializer.toJson<String?>(body),
+      'sharedVideoId': serializer.toJson<String?>(sharedVideoId),
+      'sharedVideoCaption': serializer.toJson<String?>(sharedVideoCaption),
+      'deliveryState': serializer.toJson<String>(deliveryState),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  CachedDmMessage copyWith({
+    String? id,
+    Value<String?> clientMsgId = const Value.absent(),
+    String? conversationId,
+    String? senderId,
+    String? msgType,
+    Value<String?> body = const Value.absent(),
+    Value<String?> sharedVideoId = const Value.absent(),
+    Value<String?> sharedVideoCaption = const Value.absent(),
+    String? deliveryState,
+    DateTime? createdAt,
+  }) => CachedDmMessage(
+    id: id ?? this.id,
+    clientMsgId: clientMsgId.present ? clientMsgId.value : this.clientMsgId,
+    conversationId: conversationId ?? this.conversationId,
+    senderId: senderId ?? this.senderId,
+    msgType: msgType ?? this.msgType,
+    body: body.present ? body.value : this.body,
+    sharedVideoId: sharedVideoId.present
+        ? sharedVideoId.value
+        : this.sharedVideoId,
+    sharedVideoCaption: sharedVideoCaption.present
+        ? sharedVideoCaption.value
+        : this.sharedVideoCaption,
+    deliveryState: deliveryState ?? this.deliveryState,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  CachedDmMessage copyWithCompanion(CachedDmMessagesCompanion data) {
+    return CachedDmMessage(
+      id: data.id.present ? data.id.value : this.id,
+      clientMsgId: data.clientMsgId.present
+          ? data.clientMsgId.value
+          : this.clientMsgId,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      senderId: data.senderId.present ? data.senderId.value : this.senderId,
+      msgType: data.msgType.present ? data.msgType.value : this.msgType,
+      body: data.body.present ? data.body.value : this.body,
+      sharedVideoId: data.sharedVideoId.present
+          ? data.sharedVideoId.value
+          : this.sharedVideoId,
+      sharedVideoCaption: data.sharedVideoCaption.present
+          ? data.sharedVideoCaption.value
+          : this.sharedVideoCaption,
+      deliveryState: data.deliveryState.present
+          ? data.deliveryState.value
+          : this.deliveryState,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedDmMessage(')
+          ..write('id: $id, ')
+          ..write('clientMsgId: $clientMsgId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('senderId: $senderId, ')
+          ..write('msgType: $msgType, ')
+          ..write('body: $body, ')
+          ..write('sharedVideoId: $sharedVideoId, ')
+          ..write('sharedVideoCaption: $sharedVideoCaption, ')
+          ..write('deliveryState: $deliveryState, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    clientMsgId,
+    conversationId,
+    senderId,
+    msgType,
+    body,
+    sharedVideoId,
+    sharedVideoCaption,
+    deliveryState,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CachedDmMessage &&
+          other.id == this.id &&
+          other.clientMsgId == this.clientMsgId &&
+          other.conversationId == this.conversationId &&
+          other.senderId == this.senderId &&
+          other.msgType == this.msgType &&
+          other.body == this.body &&
+          other.sharedVideoId == this.sharedVideoId &&
+          other.sharedVideoCaption == this.sharedVideoCaption &&
+          other.deliveryState == this.deliveryState &&
+          other.createdAt == this.createdAt);
+}
+
+class CachedDmMessagesCompanion extends UpdateCompanion<CachedDmMessage> {
+  final Value<String> id;
+  final Value<String?> clientMsgId;
+  final Value<String> conversationId;
+  final Value<String> senderId;
+  final Value<String> msgType;
+  final Value<String?> body;
+  final Value<String?> sharedVideoId;
+  final Value<String?> sharedVideoCaption;
+  final Value<String> deliveryState;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const CachedDmMessagesCompanion({
+    this.id = const Value.absent(),
+    this.clientMsgId = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.senderId = const Value.absent(),
+    this.msgType = const Value.absent(),
+    this.body = const Value.absent(),
+    this.sharedVideoId = const Value.absent(),
+    this.sharedVideoCaption = const Value.absent(),
+    this.deliveryState = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CachedDmMessagesCompanion.insert({
+    required String id,
+    this.clientMsgId = const Value.absent(),
+    required String conversationId,
+    required String senderId,
+    this.msgType = const Value.absent(),
+    this.body = const Value.absent(),
+    this.sharedVideoId = const Value.absent(),
+    this.sharedVideoCaption = const Value.absent(),
+    this.deliveryState = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       conversationId = Value(conversationId),
+       senderId = Value(senderId);
+  static Insertable<CachedDmMessage> custom({
+    Expression<String>? id,
+    Expression<String>? clientMsgId,
+    Expression<String>? conversationId,
+    Expression<String>? senderId,
+    Expression<String>? msgType,
+    Expression<String>? body,
+    Expression<String>? sharedVideoId,
+    Expression<String>? sharedVideoCaption,
+    Expression<String>? deliveryState,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (clientMsgId != null) 'client_msg_id': clientMsgId,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (senderId != null) 'sender_id': senderId,
+      if (msgType != null) 'msg_type': msgType,
+      if (body != null) 'body': body,
+      if (sharedVideoId != null) 'shared_video_id': sharedVideoId,
+      if (sharedVideoCaption != null)
+        'shared_video_caption': sharedVideoCaption,
+      if (deliveryState != null) 'delivery_state': deliveryState,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CachedDmMessagesCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? clientMsgId,
+    Value<String>? conversationId,
+    Value<String>? senderId,
+    Value<String>? msgType,
+    Value<String?>? body,
+    Value<String?>? sharedVideoId,
+    Value<String?>? sharedVideoCaption,
+    Value<String>? deliveryState,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return CachedDmMessagesCompanion(
+      id: id ?? this.id,
+      clientMsgId: clientMsgId ?? this.clientMsgId,
+      conversationId: conversationId ?? this.conversationId,
+      senderId: senderId ?? this.senderId,
+      msgType: msgType ?? this.msgType,
+      body: body ?? this.body,
+      sharedVideoId: sharedVideoId ?? this.sharedVideoId,
+      sharedVideoCaption: sharedVideoCaption ?? this.sharedVideoCaption,
+      deliveryState: deliveryState ?? this.deliveryState,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (clientMsgId.present) {
+      map['client_msg_id'] = Variable<String>(clientMsgId.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (senderId.present) {
+      map['sender_id'] = Variable<String>(senderId.value);
+    }
+    if (msgType.present) {
+      map['msg_type'] = Variable<String>(msgType.value);
+    }
+    if (body.present) {
+      map['body'] = Variable<String>(body.value);
+    }
+    if (sharedVideoId.present) {
+      map['shared_video_id'] = Variable<String>(sharedVideoId.value);
+    }
+    if (sharedVideoCaption.present) {
+      map['shared_video_caption'] = Variable<String>(sharedVideoCaption.value);
+    }
+    if (deliveryState.present) {
+      map['delivery_state'] = Variable<String>(deliveryState.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CachedDmMessagesCompanion(')
+          ..write('id: $id, ')
+          ..write('clientMsgId: $clientMsgId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('senderId: $senderId, ')
+          ..write('msgType: $msgType, ')
+          ..write('body: $body, ')
+          ..write('sharedVideoId: $sharedVideoId, ')
+          ..write('sharedVideoCaption: $sharedVideoCaption, ')
+          ..write('deliveryState: $deliveryState, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $StudioDraftsTable studioDrafts = $StudioDraftsTable(this);
   late final $RecentSearchesTable recentSearches = $RecentSearchesTable(this);
+  late final $CachedDmMessagesTable cachedDmMessages = $CachedDmMessagesTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1063,6 +1700,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     studioDrafts,
     recentSearches,
+    cachedDmMessages,
   ];
 }
 
@@ -1620,6 +2258,326 @@ typedef $$RecentSearchesTableProcessedTableManager =
       RecentSearche,
       PrefetchHooks Function()
     >;
+typedef $$CachedDmMessagesTableCreateCompanionBuilder =
+    CachedDmMessagesCompanion Function({
+      required String id,
+      Value<String?> clientMsgId,
+      required String conversationId,
+      required String senderId,
+      Value<String> msgType,
+      Value<String?> body,
+      Value<String?> sharedVideoId,
+      Value<String?> sharedVideoCaption,
+      Value<String> deliveryState,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+typedef $$CachedDmMessagesTableUpdateCompanionBuilder =
+    CachedDmMessagesCompanion Function({
+      Value<String> id,
+      Value<String?> clientMsgId,
+      Value<String> conversationId,
+      Value<String> senderId,
+      Value<String> msgType,
+      Value<String?> body,
+      Value<String?> sharedVideoId,
+      Value<String?> sharedVideoCaption,
+      Value<String> deliveryState,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+class $$CachedDmMessagesTableFilterComposer
+    extends Composer<_$AppDatabase, $CachedDmMessagesTable> {
+  $$CachedDmMessagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get senderId => $composableBuilder(
+    column: $table.senderId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get msgType => $composableBuilder(
+    column: $table.msgType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sharedVideoId => $composableBuilder(
+    column: $table.sharedVideoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sharedVideoCaption => $composableBuilder(
+    column: $table.sharedVideoCaption,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deliveryState => $composableBuilder(
+    column: $table.deliveryState,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CachedDmMessagesTableOrderingComposer
+    extends Composer<_$AppDatabase, $CachedDmMessagesTable> {
+  $$CachedDmMessagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get senderId => $composableBuilder(
+    column: $table.senderId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get msgType => $composableBuilder(
+    column: $table.msgType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sharedVideoId => $composableBuilder(
+    column: $table.sharedVideoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sharedVideoCaption => $composableBuilder(
+    column: $table.sharedVideoCaption,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get deliveryState => $composableBuilder(
+    column: $table.deliveryState,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CachedDmMessagesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $CachedDmMessagesTable> {
+  $$CachedDmMessagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get senderId =>
+      $composableBuilder(column: $table.senderId, builder: (column) => column);
+
+  GeneratedColumn<String> get msgType =>
+      $composableBuilder(column: $table.msgType, builder: (column) => column);
+
+  GeneratedColumn<String> get body =>
+      $composableBuilder(column: $table.body, builder: (column) => column);
+
+  GeneratedColumn<String> get sharedVideoId => $composableBuilder(
+    column: $table.sharedVideoId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sharedVideoCaption => $composableBuilder(
+    column: $table.sharedVideoCaption,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get deliveryState => $composableBuilder(
+    column: $table.deliveryState,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$CachedDmMessagesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $CachedDmMessagesTable,
+          CachedDmMessage,
+          $$CachedDmMessagesTableFilterComposer,
+          $$CachedDmMessagesTableOrderingComposer,
+          $$CachedDmMessagesTableAnnotationComposer,
+          $$CachedDmMessagesTableCreateCompanionBuilder,
+          $$CachedDmMessagesTableUpdateCompanionBuilder,
+          (
+            CachedDmMessage,
+            BaseReferences<
+              _$AppDatabase,
+              $CachedDmMessagesTable,
+              CachedDmMessage
+            >,
+          ),
+          CachedDmMessage,
+          PrefetchHooks Function()
+        > {
+  $$CachedDmMessagesTableTableManager(
+    _$AppDatabase db,
+    $CachedDmMessagesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CachedDmMessagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CachedDmMessagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$CachedDmMessagesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> clientMsgId = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> senderId = const Value.absent(),
+                Value<String> msgType = const Value.absent(),
+                Value<String?> body = const Value.absent(),
+                Value<String?> sharedVideoId = const Value.absent(),
+                Value<String?> sharedVideoCaption = const Value.absent(),
+                Value<String> deliveryState = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedDmMessagesCompanion(
+                id: id,
+                clientMsgId: clientMsgId,
+                conversationId: conversationId,
+                senderId: senderId,
+                msgType: msgType,
+                body: body,
+                sharedVideoId: sharedVideoId,
+                sharedVideoCaption: sharedVideoCaption,
+                deliveryState: deliveryState,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> clientMsgId = const Value.absent(),
+                required String conversationId,
+                required String senderId,
+                Value<String> msgType = const Value.absent(),
+                Value<String?> body = const Value.absent(),
+                Value<String?> sharedVideoId = const Value.absent(),
+                Value<String?> sharedVideoCaption = const Value.absent(),
+                Value<String> deliveryState = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CachedDmMessagesCompanion.insert(
+                id: id,
+                clientMsgId: clientMsgId,
+                conversationId: conversationId,
+                senderId: senderId,
+                msgType: msgType,
+                body: body,
+                sharedVideoId: sharedVideoId,
+                sharedVideoCaption: sharedVideoCaption,
+                deliveryState: deliveryState,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$CachedDmMessagesTable, CachedDmMessage>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $CachedDmMessagesTable,
+                    CachedDmMessage
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CachedDmMessagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $CachedDmMessagesTable,
+      CachedDmMessage,
+      $$CachedDmMessagesTableFilterComposer,
+      $$CachedDmMessagesTableOrderingComposer,
+      $$CachedDmMessagesTableAnnotationComposer,
+      $$CachedDmMessagesTableCreateCompanionBuilder,
+      $$CachedDmMessagesTableUpdateCompanionBuilder,
+      (
+        CachedDmMessage,
+        BaseReferences<_$AppDatabase, $CachedDmMessagesTable, CachedDmMessage>,
+      ),
+      CachedDmMessage,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -1628,4 +2586,6 @@ class $AppDatabaseManager {
       $$StudioDraftsTableTableManager(_db, _db.studioDrafts);
   $$RecentSearchesTableTableManager get recentSearches =>
       $$RecentSearchesTableTableManager(_db, _db.recentSearches);
+  $$CachedDmMessagesTableTableManager get cachedDmMessages =>
+      $$CachedDmMessagesTableTableManager(_db, _db.cachedDmMessages);
 }

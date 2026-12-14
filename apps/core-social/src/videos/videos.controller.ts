@@ -68,6 +68,26 @@ export class VideosController {
     };
   }
 
+  @Get('videos/:id/remixes')
+  async getVideoRemixes(
+    @Param('id') videoId: string,
+    @Query('limit') limit: string | undefined,
+    @Headers('x-user-id') viewerId: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<VideoFeedItemDto[]>> {
+    const parsedLimit = limit ? Number(limit) : 20;
+    const data = await this.videosService.getVideoRemixes(
+      videoId,
+      viewerId,
+      Number.isFinite(parsedLimit) ? parsedLimit : 20,
+    );
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
   @Get('feed/fyp')
   async getFypFeed(
     @Headers('x-user-id') viewerId: string | undefined,
