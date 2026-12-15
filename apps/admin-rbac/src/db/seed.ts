@@ -1,9 +1,7 @@
 import { eq } from 'drizzle-orm';
-import { loadRootEnv, resolveRequiredSecret } from '@neira/common';
+import { resolveRequiredSecret } from '@neira/common';
 import { DEFAULT_SEED_MENUS, PERMISSIONS, type PermissionCode } from '@neira/contracts';
 import { adminDb, adminDbPool } from './client';
-
-loadRootEnv();
 import {
   adminUserRoles,
   adminUsers,
@@ -63,7 +61,7 @@ const SEED_ROLES: Array<{
   {
     code: 'content_curator',
     name: 'Content Curator',
-    description: 'Banda Neira Places & Curated Story Collections editor',
+    description: 'Places and curated collections editor',
     isSystem: false,
     permissionCodes: [
       PERMISSIONS.DASHBOARD_OVERVIEW_READ,
@@ -193,22 +191,23 @@ async function seed() {
 
   const seedStaff = [
     {
-      email: process.env.ADMIN_SEED_EMAIL ?? 'ops@neira.app',
+      email: (process.env.ADMIN_SEED_EMAIL?.trim() || 'ops@neira.app').toLowerCase(),
       password: adminPassword,
       fullName: 'Neira Super Admin',
       isSuperAdmin: true,
       roleCode: 'super_admin',
     },
     {
-      email: 'mod@neira.app',
+      email: (process.env.ADMIN_MOD_SEED_EMAIL?.trim() || 'mod@neira.app').toLowerCase(),
       password: modPassword,
-      fullName: 'Banda Trust Moderator',
+      fullName: 'Trust Moderator',
       isSuperAdmin: false,
       roleCode: 'moderator',
     },
   ];
 
   for (const staff of seedStaff) {
+    const passwordHash = await hashAdminPassword(staff.password);
     const existing = await adminDb
       .select({ id: adminUsers.id })
       .from(adminUsers)
@@ -217,7 +216,6 @@ async function seed() {
 
     let staffId = existing[0]?.id;
     if (!staffId) {
-      const passwordHash = await hashAdminPassword(staff.password);
       const [inserted] = await adminDb
         .insert(adminUsers)
         .values({
@@ -229,6 +227,19 @@ async function seed() {
         })
         .returning({ id: adminUsers.id });
       staffId = inserted.id;
+      console.log(`  + Created admin account: ${staff.email} (${staff.roleCode})`);
+    } else {
+      await adminDb
+        .update(adminUsers)
+        .set({
+          passwordHash,
+          fullName: staff.fullName,
+          isSuperAdmin: staff.isSuperAdmin,
+          isActive: true,
+          updatedAt: new Date(),
+        })
+        .where(eq(adminUsers.id, staffId));
+      console.log(`  ~ Synced admin account:  ${staff.email} (${staff.roleCode})`);
     }
 
     const roleId = roleIdByCode.get(staff.roleCode);

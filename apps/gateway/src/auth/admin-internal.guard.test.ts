@@ -37,6 +37,24 @@ test('AdminInternalGuard allows requests with configured key and rejects missing
   );
 });
 
+test('resolveAdminInternalKey falls through to ADMIN_JWT_SECRET when ADMIN_INTERNAL_API_KEY is empty', () => {
+  const prevApiKey = process.env.ADMIN_INTERNAL_API_KEY;
+  const prevJwtSecret = process.env.ADMIN_JWT_SECRET;
+  try {
+    process.env.ADMIN_INTERNAL_API_KEY = '';
+    process.env.ADMIN_JWT_SECRET = 'dev_neira_admin_secret_replace_in_production_32chars';
+    assert.equal(
+      resolveAdminInternalKey(),
+      'dev_neira_admin_secret_replace_in_production_32chars',
+    );
+  } finally {
+    if (prevApiKey === undefined) delete process.env.ADMIN_INTERNAL_API_KEY;
+    else process.env.ADMIN_INTERNAL_API_KEY = prevApiKey;
+    if (prevJwtSecret === undefined) delete process.env.ADMIN_JWT_SECRET;
+    else process.env.ADMIN_JWT_SECRET = prevJwtSecret;
+  }
+});
+
 test('resolveAdminInternalKey fails fast in production without env secret and generates random dev key', () => {
   const prevNodeEnv = process.env.NODE_ENV;
   const prevApiKey = process.env.ADMIN_INTERNAL_API_KEY;

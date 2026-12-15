@@ -14,11 +14,10 @@ export const ADMIN_INTERNAL_KEY_HEADER = 'x-admin-internal-key';
 let ephemeralAdminInternalKey: string | null = null;
 
 export function resolveAdminInternalKey(): string {
-  const configured = (
-    process.env.ADMIN_INTERNAL_API_KEY ??
-    process.env.ADMIN_JWT_SECRET ??
-    ''
-  ).trim();
+  const configured =
+    process.env.ADMIN_INTERNAL_API_KEY?.trim() ||
+    process.env.ADMIN_JWT_SECRET?.trim() ||
+    '';
 
   if (configured.length >= 32) {
     return configured;

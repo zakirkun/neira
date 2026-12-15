@@ -100,7 +100,7 @@ export const DEFAULT_SEED_MENUS: Omit<MenuNode, 'id' | 'parentId' | 'children'>[
   },
   {
     code: 'nav_banda_neira_places',
-    label: 'Banda Neira Places',
+    label: 'Places',
     routePath: '/admin/places',
     iconKey: 'map-pin',
     sectionGroup: 'CONTENT',
@@ -110,7 +110,7 @@ export const DEFAULT_SEED_MENUS: Omit<MenuNode, 'id' | 'parentId' | 'children'>[
   },
   {
     code: 'nav_story_collections',
-    label: 'Story Collections',
+    label: 'Collections',
     routePath: '/admin/collections',
     iconKey: 'compass',
     sectionGroup: 'CONTENT',
@@ -120,7 +120,7 @@ export const DEFAULT_SEED_MENUS: Omit<MenuNode, 'id' | 'parentId' | 'children'>[
   },
   {
     code: 'nav_transcode_monitor',
-    label: 'Transcode Monitor',
+    label: 'Transcoding',
     routePath: '/admin/ops/transcoding',
     iconKey: 'cpu',
     sectionGroup: 'SYSTEM',
@@ -130,7 +130,7 @@ export const DEFAULT_SEED_MENUS: Omit<MenuNode, 'id' | 'parentId' | 'children'>[
   },
   {
     code: 'nav_whatsapp_gateway',
-    label: 'WhatsApp API',
+    label: 'WhatsApp',
     routePath: '/admin/whatsapp',
     iconKey: 'smartphone',
     sectionGroup: 'SYSTEM',
@@ -140,7 +140,7 @@ export const DEFAULT_SEED_MENUS: Omit<MenuNode, 'id' | 'parentId' | 'children'>[
   },
   {
     code: 'nav_rbac_roles',
-    label: 'Roles & Permissions',
+    label: 'Roles & Staff',
     routePath: '/admin/rbac/roles',
     iconKey: 'key-round',
     sectionGroup: 'SYSTEM',
@@ -150,7 +150,7 @@ export const DEFAULT_SEED_MENUS: Omit<MenuNode, 'id' | 'parentId' | 'children'>[
   },
   {
     code: 'nav_rbac_menus',
-    label: 'Dynamic Menus',
+    label: 'Menus',
     routePath: '/admin/rbac/menus',
     iconKey: 'panel-left',
     sectionGroup: 'SYSTEM',

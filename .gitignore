@@ -47,3 +47,7 @@ apps/whatsapp-service/data/
 *.dump
 *.rdb
 *.tmp
+
+.impeccable/
+
+apps/whatsapp-service/data
