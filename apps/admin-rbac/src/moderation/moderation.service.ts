@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   PERMISSIONS,
@@ -87,7 +87,10 @@ export class ModerationService {
       .select()
       .from(moderationReports)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(desc(moderationReports.createdAt))
+      .orderBy(
+        sql`CASE ${moderationReports.priority} WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END ASC`,
+        asc(moderationReports.createdAt),
+      )
       .limit(Math.min(Math.max(filters?.limit ?? 100, 1), 300));
 
     rows.sort(compareModerationPriority);

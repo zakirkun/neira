@@ -87,7 +87,14 @@
               </button>
 
               {#if data.canWrite && !role.isSystem}
-                <form method="POST" action="?/deleteRole" use:enhance>
+                <form
+                  method="POST"
+                  action="?/deleteRole"
+                  use:enhance
+                  onsubmit={(e) => {
+                    if (!confirm(`Delete custom role "${role.name}" (${role.code})?`)) e.preventDefault();
+                  }}
+                >
                   <input type="hidden" name="roleId" value={role.id} />
                   <button
                     type="submit"
@@ -159,13 +166,35 @@
           <form method="POST" action="?/updatePermissions" use:enhance class="space-y-5">
             <input type="hidden" name="roleId" value={selectedRole.id} />
 
-            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-              <div>
-                <h2 class="text-base font-bold text-foreground">{selectedRole.name}</h2>
-                <p class="text-xs text-muted">
-                  {selectedRole.description ?? selectedRole.code}
-                </p>
-              </div>
+            <div class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+              {#if data.canWrite && !selectedRole.isSystem}
+                <div class="flex-1 space-y-2">
+                  <div class="grid gap-2 sm:grid-cols-2">
+                    <input
+                      name="name"
+                      required
+                      value={selectedRole.name}
+                      aria-label="Role Display Name"
+                      class="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-semibold text-foreground"
+                    />
+                    <input
+                      name="description"
+                      value={selectedRole.description ?? ''}
+                      placeholder="Role description..."
+                      aria-label="Role Description"
+                      class="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                  <p class="font-mono text-[11px] text-muted">Code: {selectedRole.code}</p>
+                </div>
+              {:else}
+                <div>
+                  <h2 class="text-base font-bold text-foreground">{selectedRole.name}</h2>
+                  <p class="text-xs text-muted">
+                    {selectedRole.description ?? selectedRole.code}
+                  </p>
+                </div>
+              {/if}
               {#if data.canWrite}
                 <button
                   type="submit"
@@ -248,9 +277,11 @@
         />
         <select
           name="roleIds"
-          class="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground"
+          multiple
+          size="2"
+          aria-label="Initial roles (multi-select)"
+          class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
         >
-          <option value="">Select initial role...</option>
           {#each data.roles as role (role.id)}
             <option value={role.id}>{role.name}</option>
           {/each}
@@ -272,18 +303,28 @@
             <th class="px-3 py-2">Email</th>
             <th class="px-3 py-2">Assigned Roles</th>
             <th class="px-3 py-2">Last Login</th>
+            {#if data.canWrite}
+              <th class="px-3 py-2">Account Controls</th>
+            {/if}
           </tr>
         </thead>
         <tbody class="divide-y divide-border/60">
           {#each data.staff as member (member.id)}
             <tr>
               <td class="px-3 py-2.5 font-medium text-foreground">
-                {member.fullName}
-                {#if member.isSuperAdmin}
-                  <span class="ml-1.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">
-                    Super Admin
-                  </span>
-                {/if}
+                <div>
+                  {member.fullName}
+                  {#if member.isSuperAdmin}
+                    <span class="ml-1.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">
+                      Super Admin
+                    </span>
+                  {/if}
+                  {#if !member.isActive}
+                    <span class="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
+                      Inactive
+                    </span>
+                  {/if}
+                </div>
               </td>
               <td class="px-3 py-2.5 font-mono text-muted">{member.email}</td>
               <td class="px-3 py-2.5">
@@ -316,6 +357,56 @@
               <td class="whitespace-nowrap px-3 py-2.5 text-muted">
                 {member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString() : 'Never'}
               </td>
+              {#if data.canWrite}
+                <td class="px-3 py-2.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    {#if !member.isSuperAdmin}
+                      <form
+                        method="POST"
+                        action="?/updateStaff"
+                        use:enhance
+                        onsubmit={(e) => {
+                          const verb = member.isActive ? 'deactivate' : 'reactivate';
+                          if (!confirm(`Are you sure you want to ${verb} ${member.email}?`)) e.preventDefault();
+                        }}
+                      >
+                        <input type="hidden" name="staffId" value={member.id} />
+                        <input type="hidden" name="isActive" value={String(!member.isActive)} />
+                        <button
+                          type="submit"
+                          class="rounded border px-2 py-1 text-[11px] font-medium {member.isActive
+                            ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                            : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'}"
+                        >
+                          {member.isActive ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </form>
+                    {/if}
+                    <details class="relative">
+                      <summary class="cursor-pointer list-none rounded border border-border bg-surface px-2 py-1 text-[11px] text-muted hover:text-foreground">
+                        Reset PW
+                      </summary>
+                      <form method="POST" action="?/updateStaff" use:enhance class="mt-1.5 flex items-center gap-1">
+                        <input type="hidden" name="staffId" value={member.id} />
+                        <input
+                          name="newPassword"
+                          type="password"
+                          required
+                          minlength="8"
+                          placeholder="New pw (8+)"
+                          class="w-28 rounded border border-border bg-surface px-2 py-1 text-[11px] text-foreground"
+                        />
+                        <button
+                          type="submit"
+                          class="rounded bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground"
+                        >
+                          Set
+                        </button>
+                      </form>
+                    </details>
+                  </div>
+                </td>
+              {/if}
             </tr>
           {/each}
         </tbody>

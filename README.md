@@ -57,9 +57,8 @@ Choose **Mode A** for fast hot-reload backend/web development, or **Mode B** to 
 2. **Start Docker infrastructure & initialize databases:**
    ```powershell
    pnpm infra:up
-   pnpm --filter @neira/core-social exec drizzle-kit push --force
-   pnpm --filter @neira/admin-rbac exec drizzle-kit push --force
-   pnpm --filter @neira/admin-rbac db:seed
+   pnpm db:migrate
+   pnpm db:seed
    ```
 
 3. **Start all NestJS microservices + SvelteKit Admin Web** (in separate terminals):
@@ -103,22 +102,17 @@ Choose **Mode A** for fast hot-reload backend/web development, or **Mode B** to 
 
 #### Mode B — Full Docker Stack (Single Command) + Mobile Emulator
 
-Runs PostgreSQL, Redis, RabbitMQ, Private MinIO, Nginx (`:8080`), all 4 NestJS microservices (including FFmpeg in `media-worker`), and SvelteKit Admin Web in Docker:
+Runs PostgreSQL, Redis, RabbitMQ, Private MinIO, Nginx (`:8080`), all 5 NestJS microservices (including FFmpeg in `media-worker` and Baileys in `whatsapp`), automatic `db-migrate` init containers, and SvelteKit Admin Web in Docker:
 
 ```powershell
 # 1. Keep .env pointing to the Docker Nginx/Gateway entry (:8080)
 #    PUBLIC_GATEWAY_BASE_URL=http://10.0.2.2:8080
 #    MINIO_PUBLIC_MEDIA_BASE_URL=http://10.0.2.2:8080/media
 
-# 2. Build & boot the entire backend + web stack
+# 2. Build & boot the entire backend + web stack (runs Drizzle migrations & seeds automatically)
 pnpm stack:up
 
-# 3. Push Drizzle schemas & seed Dynamic RBAC (first run only)
-pnpm --filter @neira/core-social exec drizzle-kit push --force
-pnpm --filter @neira/admin-rbac exec drizzle-kit push --force
-pnpm --filter @neira/admin-rbac db:seed
-
-# 4. Run Flutter on Android Emulator (defaults already target http://10.0.2.2:8080)
+# 3. Run Flutter on Android Emulator (defaults already target http://10.0.2.2:8080)
 Set-Location apps\mobile
 flutter run
 ```
@@ -170,6 +164,19 @@ flutter test
 pnpm verify:infra
 ```
 
+## Observability, Backups & Load Testing
+
+```powershell
+# Start Prometheus (:9090) & Grafana (:3005) dashboards
+docker compose -f infra/docker/docker-compose.yml --profile monitoring up -d
+
+# Full backup (PostgreSQL dumps, Redis RDB, MinIO mirror, WhatsApp sessions + SHA-256)
+.\infra\scripts\backup-all.ps1
+
+# Non-destructive restore drill (verifies SHA-256 + restores into ephemeral test DBs)
+.\infra\scripts\restore-drill.ps1 -BackupDir .\backups\neira_<timestamp>
+```
+
 ---
 
 ## Documentation Suite
@@ -189,6 +196,6 @@ pnpm verify:infra
 
 1. **Private MinIO + Rate-Limited Gateway Media Proxy:** All MinIO buckets (`neira-raw`, `neira-media`, `neira-assets`) are strictly private with zero direct passthrough. Every HLS stream (`/media/*`), static asset (`/assets/*`), and raw upload (`PUT /api/v1/media/upload/:videoId?token=...`) streams through `gateway-service` with path traversal sanitization, single-range validation, HMAC upload tickets, and tiered Redis rate limiting (`240/m` HLS, `20/m` full MP4 downloads, `300/m` assets, `10/m` uploads).
 2. **Zero-Jank Vertical Playback UX:** FFmpeg transcodes into **2-second fMP4/CMAF HLS segments** across a 4-tier ABR ladder (`480p` cold-start → `720p`/`1080p`/`360p`) + **ThumbHash** first-frame placeholder. On Flutter, a strict **3-instance recycled `media_kit` pool** paired with a **250MB LRU loopback HLS caching proxy** preloads `N+1` proactively to achieve sub-300ms swipe-to-first-frame transitions.
-3. **Lean 4-Service NestJS Microservices:** `gateway-service`, `core-social-service`, `media-worker-service`, and `admin-rbac-service`.
+3. **Lean 5-Service NestJS Microservices:** `gateway-service`, `core-social-service`, `media-worker-service`, `admin-rbac-service`, and `whatsapp-service` (Baileys OTP & messaging).
 4. **Banda Neira Cultural & Place Discovery:** PostGIS geo-tagged Places/Islands discovery and curated Story Collections integrated natively alongside `For You` and `Following`.
 5. **Dynamic RBAC Admin Panel:** Roles, granular `module:resource:action` permissions, and sidebar menu trees stored in PostgreSQL, rendered reactively in SvelteKit 5 via `$derived`, mapped safely to `@lucide/svelte`, and enforced server-side on every route and action.

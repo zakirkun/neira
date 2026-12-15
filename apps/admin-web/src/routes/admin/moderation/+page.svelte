@@ -1,9 +1,21 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
   import { CheckCircle2, ShieldAlert } from '@lucide/svelte';
+  import HlsVideoPlayer from '$lib/components/HlsVideoPlayer.svelte';
   import type { ActionData, PageData } from './$types';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
+
+  function confirmSevereAction(event: SubmitEvent) {
+    const formEl = event.currentTarget as HTMLFormElement;
+    const actionSelect = formEl.elements.namedItem('actionType') as HTMLSelectElement | null;
+    const val = actionSelect?.value ?? '';
+    if (val === 'BAN_USER' || val === 'REMOVE_VIDEO' || val === 'SUSPEND_USER') {
+      if (!confirm(`Confirm severe moderation action "${val}"? This emits live enforcement events.`)) {
+        event.preventDefault();
+      }
+    }
+  }
 
   function priorityClasses(priority: string): string {
     switch (priority) {
@@ -32,19 +44,106 @@
       </p>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2 text-xs">
-      {#each ['OPEN', 'RESOLVED', 'DISMISSED', 'ALL'] as st (st)}
-        <a
-          href="/admin/moderation?status={st}&priority={data.priority}"
-          class="rounded-lg border px-3 py-1.5 font-medium transition-colors {data.status === st
-            ? 'border-primary bg-primary/15 text-primary'
-            : 'border-border bg-surface-elevated text-muted hover:text-foreground'}"
-        >
-          {st}
-        </a>
-      {/each}
+    <div class="flex flex-col items-end gap-2">
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        {#each ['OPEN', 'IN_REVIEW', 'RESOLVED', 'DISMISSED', 'ALL'] as st (st)}
+          <a
+            href="/admin/moderation?status={st}&priority={data.priority}"
+            class="rounded-lg border px-3 py-1.5 font-medium transition-colors {data.status === st
+              ? 'border-primary bg-primary/15 text-primary'
+              : 'border-border bg-surface-elevated text-muted hover:text-foreground'}"
+          >
+            {st}
+          </a>
+        {/each}
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span class="text-muted">Priority:</span>
+        {#each ['ALL', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'] as prio (prio)}
+          <a
+            href="/admin/moderation?status={data.status}&priority={prio}"
+            class="rounded border px-2 py-0.5 font-medium transition-colors {data.priority === prio
+              ? 'border-primary bg-primary/15 text-primary'
+              : 'border-border bg-surface-elevated text-muted hover:text-foreground'}"
+          >
+            {prio}
+          </a>
+        {/each}
+      </div>
     </div>
   </header>
+
+  {#if data.canResolve}
+    <details class="rounded-xl border border-border bg-surface-elevated p-4">
+      <summary class="cursor-pointer text-xs font-semibold text-primary">
+        + Apply Direct Moderation Action (Without Report)
+      </summary>
+      <form
+        method="POST"
+        action="?/directAction"
+        use:enhance
+        onsubmit={confirmSevereAction}
+        class="mt-3 grid gap-2.5 md:grid-cols-6"
+      >
+        <select
+          name="targetType"
+          class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+        >
+          <option value="VIDEO">VIDEO</option>
+          <option value="USER">USER</option>
+          <option value="COMMENT">COMMENT</option>
+          <option value="SOUND">SOUND</option>
+          <option value="DM_MESSAGE">DM_MESSAGE</option>
+        </select>
+        <input
+          name="targetId"
+          required
+          placeholder="Target UUID"
+          class="rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground md:col-span-2"
+        />
+        <select
+          name="actionType"
+          class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+        >
+          <option value="SHADOW_RESTRICT">Shadow-Restrict</option>
+          <option value="REMOVE_VIDEO">Remove Video</option>
+          <option value="STRIKE_USER">Strike User</option>
+          <option value="SUSPEND_USER">Suspend User</option>
+          <option value="BAN_USER">Permanent Ban</option>
+          <option value="MUTE_SOUND">Mute Sound</option>
+        </select>
+        <input
+          name="severityPoints"
+          type="number"
+          min="1"
+          max="5"
+          value="1"
+          title="Strike points (1-5)"
+          class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+        />
+        <input
+          name="suspendDurationHours"
+          type="number"
+          min="1"
+          max="8760"
+          placeholder="Suspend hrs"
+          class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+        />
+        <input
+          name="reason"
+          required
+          placeholder="Moderation rationale (logged to Audit)"
+          class="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-foreground md:col-span-4"
+        />
+        <button
+          type="submit"
+          class="rounded-lg bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 md:col-span-2"
+        >
+          Execute Direct Action
+        </button>
+      </form>
+    </details>
+  {/if}
 
   {#if data.serviceError}
     <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
@@ -91,13 +190,19 @@
               <p class="text-sm text-foreground">{report.details}</p>
             {/if}
 
-            {#if data.canResolve && report.status === 'OPEN'}
-              <form method="POST" action="?/resolve" use:enhance class="mt-3 space-y-2.5 border-t border-border pt-3">
+            {#if data.canResolve && (report.status === 'OPEN' || report.status === 'IN_REVIEW')}
+              <form
+                method="POST"
+                action="?/resolve"
+                use:enhance
+                onsubmit={confirmSevereAction}
+                class="mt-3 space-y-2.5 border-t border-border pt-3"
+              >
                 <input type="hidden" name="reportId" value={report.id} />
-                <div class="grid gap-2 sm:grid-cols-3">
+                <div class="grid gap-2 sm:grid-cols-6">
                   <select
                     name="actionType"
-                    class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                    class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground sm:col-span-2"
                   >
                     <option value="DISMISS">Dismiss (No Violation)</option>
                     <option value="SHADOW_RESTRICT">Shadow-Restrict Video</option>
@@ -107,6 +212,23 @@
                     <option value="BAN_USER">Permanent Ban</option>
                     <option value="MUTE_SOUND">Mute Audio Track</option>
                   </select>
+                  <input
+                    name="severityPoints"
+                    type="number"
+                    min="1"
+                    max="5"
+                    value="1"
+                    title="Severity strike points (1-5)"
+                    class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                  <input
+                    name="suspendDurationHours"
+                    type="number"
+                    min="1"
+                    max="8760"
+                    placeholder="Suspend hrs"
+                    class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                  />
                   <input
                     name="reason"
                     required
@@ -127,14 +249,7 @@
           <div class="flex flex-col justify-center rounded-lg border border-border bg-surface p-3">
             {#if report.playbackPreviewUrl}
               <p class="mb-2 text-[11px] font-medium text-muted">Gateway HLS Video Preview</p>
-              <!-- svelte-ignore a11y_media_has_caption -->
-              <video
-                src={report.playbackPreviewUrl}
-                controls
-                playsinline
-                preload="metadata"
-                class="aspect-[9/16] max-h-56 w-full rounded bg-black object-contain"
-              ></video>
+              <HlsVideoPlayer src={report.playbackPreviewUrl} />
             {:else}
               <p class="text-center text-xs text-muted">Non-video report ({report.targetType})</p>
             {/if}

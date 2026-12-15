@@ -13,6 +13,42 @@ export interface TranscodeBuildOptions {
 export const THUMBHASH_FRAME_WIDTH = 32;
 export const THUMBHASH_FRAME_HEIGHT = 56;
 
+function resolveFfmpegThreads(threads?: number): string {
+  const n = threads ?? Number(process.env.FFMPEG_THREADS ?? 2);
+  return String(Number.isFinite(n) && n > 0 ? Math.trunc(n) : 2);
+}
+
+/**
+ * Computes aspect-ratio-preserving ThumbHash sample dimensions (both <= 64, even integers) (`MW-09`).
+ */
+export function computeThumbhashDimensions(
+  sourceWidth?: number,
+  sourceHeight?: number,
+): { width: number; height: number } {
+  if (!sourceWidth || !sourceHeight || sourceWidth <= 0 || sourceHeight <= 0) {
+    return { width: THUMBHASH_FRAME_WIDTH, height: THUMBHASH_FRAME_HEIGHT };
+  }
+  const maxDim = 64;
+  if (sourceHeight >= sourceWidth) {
+    const height = maxDim;
+    const width = Math.max(8, Math.min(maxDim, Math.round((sourceWidth / sourceHeight) * maxDim / 2) * 2));
+    return { width, height };
+  }
+  const width = maxDim;
+  const height = Math.max(8, Math.min(maxDim, Math.round((sourceHeight / sourceWidth) * maxDim / 2) * 2));
+  return { width, height };
+}
+
+/**
+ * Computes a safe seek offset that never seeks past the end of ultra-short clips (`MW-10`).
+ */
+export function computeSafeFrameSeekSec(durationMs?: number): string {
+  if (!durationMs || durationMs <= 0) return '0.1';
+  const durationSec = durationMs / 1000;
+  const clamped = Math.min(0.1, Math.max(0, durationSec * 0.1));
+  return clamped.toFixed(3);
+}
+
 /**
  * Selects non-upscaling ABR rungs ordered with 480p first for fast mobile cold start.
  */
@@ -57,6 +93,8 @@ export function buildCmafHlsArgs(options: TranscodeBuildOptions): {
       'libx264',
       `-profile:v:${idx}`,
       'high',
+      `-level:v:${idx}`,
+      '4.1',
       `-pix_fmt:v:${idx}`,
       'yuv420p',
       `-preset:v:${idx}`,
@@ -85,6 +123,9 @@ export function buildCmafHlsArgs(options: TranscodeBuildOptions): {
     }
   });
 
+  // Normalize HLS paths with forward slashes for cross-platform FFmpeg consistency (`MW-12`)
+  const posixOutDir = options.outputDir.replace(/\\/g, '/');
+
   args.push(
     '-f',
     'hls',
@@ -103,41 +144,57 @@ export function buildCmafHlsArgs(options: TranscodeBuildOptions): {
     '-var_stream_map',
     varStreamMap.join(' '),
     '-hls_segment_filename',
-    path.join(options.outputDir, '%v', 'seg_%04d.m4s'),
-    path.join(options.outputDir, '%v', 'index.m3u8'),
+    path.posix.join(posixOutDir, '%v', 'seg_%04d.m4s'),
+    path.posix.join(posixOutDir, '%v', 'index.m3u8'),
   );
 
   return { rungs, args };
 }
 
-export function buildPosterWebpArgs(inputPath: string, outputPath: string): string[] {
+export function buildPosterWebpArgs(
+  inputPath: string,
+  outputPath: string,
+  options?: { durationMs?: number; threads?: number },
+): string[] {
   return [
     '-y',
+    '-threads',
+    resolveFfmpegThreads(options?.threads),
     '-ss',
-    '0.1',
+    computeSafeFrameSeekSec(options?.durationMs),
     '-i',
     inputPath,
     '-vframes',
     '1',
     '-vf',
     'scale=720:-2',
+    '-c:v',
+    'libwebp',
     '-q:v',
     '80',
     outputPath,
   ];
 }
 
-export function buildThumbhashRgbaArgs(inputPath: string, outputPath: string): string[] {
+export function buildThumbhashRgbaArgs(
+  inputPath: string,
+  outputPath: string,
+  options?: { width?: number; height?: number; durationMs?: number; threads?: number },
+): string[] {
+  const w = options?.width ?? THUMBHASH_FRAME_WIDTH;
+  const h = options?.height ?? THUMBHASH_FRAME_HEIGHT;
   return [
     '-y',
+    '-threads',
+    resolveFfmpegThreads(options?.threads),
     '-ss',
-    '0.1',
+    computeSafeFrameSeekSec(options?.durationMs),
     '-i',
     inputPath,
     '-vframes',
     '1',
     '-vf',
-    `scale=${THUMBHASH_FRAME_WIDTH}:${THUMBHASH_FRAME_HEIGHT}:flags=area`,
+    `scale=${w}:${h}:flags=area`,
     '-f',
     'rawvideo',
     '-pix_fmt',
@@ -146,9 +203,15 @@ export function buildThumbhashRgbaArgs(inputPath: string, outputPath: string): s
   ];
 }
 
-export function buildAnimatedPreviewArgs(inputPath: string, outputPath: string): string[] {
+export function buildAnimatedPreviewArgs(
+  inputPath: string,
+  outputPath: string,
+  options?: { threads?: number },
+): string[] {
   return [
     '-y',
+    '-threads',
+    resolveFfmpegThreads(options?.threads),
     '-ss',
     '0',
     '-t',
@@ -158,6 +221,8 @@ export function buildAnimatedPreviewArgs(inputPath: string, outputPath: string):
     '-an',
     '-vf',
     'fps=10,scale=360:-2',
+    '-c:v',
+    'libwebp',
     '-loop',
     '0',
     '-q:v',
@@ -166,25 +231,72 @@ export function buildAnimatedPreviewArgs(inputPath: string, outputPath: string):
   ];
 }
 
-export function buildOriginalAudioArgs(inputPath: string, outputPath: string): string[] {
-  return ['-y', '-i', inputPath, '-vn', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', outputPath];
-}
-
-export function buildAudioWaveformPcmArgs(inputPath: string, outputPath: string): string[] {
-  return ['-y', '-i', inputPath, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', outputPath];
-}
-
-export function buildFaststartMp4Args(inputPath: string, outputPath: string): string[] {
+export function buildOriginalAudioArgs(
+  inputPath: string,
+  outputPath: string,
+  options?: { threads?: number },
+): string[] {
   return [
     '-y',
+    '-threads',
+    resolveFfmpegThreads(options?.threads),
+    '-i',
+    inputPath,
+    '-vn',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-ac',
+    '2',
+    outputPath,
+  ];
+}
+
+export function buildAudioWaveformPcmArgs(
+  inputPath: string,
+  outputPath: string,
+  options?: { threads?: number },
+): string[] {
+  return [
+    '-y',
+    '-threads',
+    resolveFfmpegThreads(options?.threads),
+    '-i',
+    inputPath,
+    '-vn',
+    '-ac',
+    '1',
+    '-ar',
+    '8000',
+    '-f',
+    's16le',
+    outputPath,
+  ];
+}
+
+export function buildFaststartMp4Args(
+  inputPath: string,
+  outputPath: string,
+  options?: { threads?: number; preset?: string },
+): string[] {
+  const preset = options?.preset ?? process.env.FFMPEG_PRESET ?? 'veryfast';
+  return [
+    '-y',
+    '-threads',
+    resolveFfmpegThreads(options?.threads),
     '-i',
     inputPath,
     '-c:v',
     'libx264',
+    '-profile:v',
+    'high',
+    '-level:v',
+    '4.1',
     '-pix_fmt',
     'yuv420p',
     '-preset',
-    'veryfast',
+    preset,
     '-crf',
     '23',
     '-c:a',

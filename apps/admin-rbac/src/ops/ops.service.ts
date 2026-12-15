@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { count, desc, eq } from 'drizzle-orm';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { and, count, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import {
   ROUTING_KEYS,
   type AdminDashboardOverviewDto,
@@ -43,11 +43,16 @@ export class OpsService {
       adminDb
         .select({ value: count() })
         .from(moderationReports)
-        .where(eq(moderationReports.status, 'OPEN')),
+        .where(inArray(moderationReports.status, ['OPEN', 'IN_REVIEW'])),
       adminDb
         .select({ value: count() })
         .from(moderationReports)
-        .where(eq(moderationReports.priority, 'URGENT')),
+        .where(
+          and(
+            eq(moderationReports.priority, 'URGENT'),
+            inArray(moderationReports.status, ['OPEN', 'IN_REVIEW']),
+          ),
+        ),
       adminDb
         .select({ value: count() })
         .from(transcodeJobs)
@@ -56,7 +61,10 @@ export class OpsService {
         .select({ value: count() })
         .from(transcodeJobs)
         .where(eq(transcodeJobs.status, 'QUEUED')),
-      adminDb.select({ value: count() }).from(userStrikes),
+      adminDb
+        .select({ value: count() })
+        .from(userStrikes)
+        .where(or(isNull(userStrikes.expiresAt), gt(userStrikes.expiresAt, new Date()))),
       adminDb.select({ value: count() }).from(roles),
       adminDb.select({ value: count() }).from(menus),
       adminDb.select({ value: count() }).from(adminUsers),
@@ -119,6 +127,13 @@ export class OpsService {
       });
     }
 
+    if (job.status === 'COMPLETED' || job.status === 'PROCESSING') {
+      throw new ConflictException({
+        code: 'TRANSCODE_JOB_NOT_RETRYABLE',
+        message: `Cannot retry transcode job while in ${job.status} state`,
+      });
+    }
+
     const [updated] = await adminDb
       .update(transcodeJobs)
       .set({
@@ -130,11 +145,16 @@ export class OpsService {
       .where(eq(transcodeJobs.id, job.id))
       .returning();
 
+    // Extract authorId from raw/{authorId}/{videoId}/source.* when present
+    const keyParts = updated.rawObjectKey.split('/');
+    const parsedAuthorId =
+      keyParts.length >= 4 && keyParts[0] === 'raw' ? keyParts[1] : '';
+
     await this.rabbitmq.publishOrEnqueueOutbox(
       ROUTING_KEYS.MEDIA_TRANSCODE_RETRY,
       {
         videoId: updated.videoId,
-        authorId: '',
+        authorId: parsedAuthorId,
         rawObjectKey: updated.rawObjectKey,
         extractOriginalSound: true,
         generateDownloadMp4: true,

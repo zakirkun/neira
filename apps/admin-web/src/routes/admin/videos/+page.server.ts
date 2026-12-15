@@ -13,6 +13,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   requirePermission(locals, PERMISSIONS.VIDEOS_CONTENT_READ);
 
   const q = url.searchParams.get('q') ?? '';
+  const status = url.searchParams.get('status') ?? 'ALL';
   const granted = new Set<string>(locals.access?.permissions ?? []);
   const isSuper = locals.access?.admin.isSuperAdmin ?? false;
 
@@ -20,10 +21,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   let sounds: AdminSoundRowDto[] = [];
   let serviceError: string | null = null;
 
+  const videoQs = new URLSearchParams();
+  if (q) videoQs.set('q', q);
+  if (status && status !== 'ALL') videoQs.set('status', status);
+  const videoQuery = videoQs.toString();
+
   try {
     [videos, sounds] = await Promise.all([
       adminGatewayRequest<AdminVideoRowDto[]>(
-        `/content/videos${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+        `/content/videos${videoQuery ? `?${videoQuery}` : ''}`,
         { adminToken: locals.adminToken, actorId: locals.access?.admin.id },
       ),
       adminGatewayRequest<AdminSoundRowDto[]>(
@@ -39,6 +45,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     videos,
     sounds,
     q,
+    status,
     canShadow: hasPermission(granted, PERMISSIONS.VIDEOS_CONTENT_SHADOW_RESTRICT, isSuper),
     canRemove: hasPermission(granted, PERMISSIONS.VIDEOS_CONTENT_REMOVE, isSuper),
     canMuteSound: hasPermission(granted, PERMISSIONS.SOUNDS_AUDIO_MUTE, isSuper),

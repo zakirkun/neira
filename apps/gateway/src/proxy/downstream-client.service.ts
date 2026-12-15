@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import {
   CORRELATION_ID_HEADER,
   INTERNAL_SERVICE_KEY_HEADER,
+  createServiceLogger,
   resolveInternalServiceKey,
 } from '@neira/common';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
@@ -24,6 +25,7 @@ export interface ForwardOptions {
 
 @Injectable()
 export class DownstreamClientService {
+  private readonly logger = createServiceLogger('gateway-service');
   private readonly baseUrls = {
     'core-social': (process.env.CORE_SOCIAL_URL ?? 'http://localhost:3001').replace(/\/$/, ''),
     'admin-rbac': (process.env.ADMIN_RBAC_URL ?? 'http://localhost:3002').replace(/\/$/, ''),
@@ -90,10 +92,14 @@ export class DownstreamClientService {
       const contentDisposition = upstream.headers.get('content-disposition');
       if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
       res.send(text);
-    } catch {
+    } catch (err) {
+      this.logger.warn(
+        { err, target: options.target, path: options.path, correlationId: req.correlationId },
+        'Downstream upstream request failed',
+      );
       throw new BadGatewayException({
         code: 'UPSTREAM_UNAVAILABLE',
-        message: `Service ${options.target} is temporarily unavailable`,
+        message: 'Upstream service temporarily unavailable',
       });
     }
   }

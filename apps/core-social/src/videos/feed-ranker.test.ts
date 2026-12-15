@@ -51,15 +51,15 @@ test('scoreFeedCandidate favors fresher high-engagement videos over stale low-en
   assert.ok(freshViral > staleQuiet * 10);
 });
 
-test('applyAuthorDiversityGuard prevents consecutive items by the same author', () => {
+test('applyAuthorDiversityGuard prevents consecutive items by the same author or sound', () => {
   const input = [
-    { id: '1', authorId: 'alice' },
-    { id: '2', authorId: 'alice' },
-    { id: '3', authorId: 'bob' },
-    { id: '4', authorId: 'charlie' },
+    { id: '1', authorId: 'alice', soundId: 's1' },
+    { id: '2', authorId: 'alice', soundId: 's2' },
+    { id: '3', authorId: 'bob', soundId: 's1' },
+    { id: '4', authorId: 'charlie', soundId: 's3' },
   ];
   const diversified = applyAuthorDiversityGuard(input);
-  assert.equal(diversified[0].authorId, 'alice');
-  assert.notEqual(diversified[1].authorId, 'alice');
+  assert.equal(diversified[0].id, '1');
+  assert.equal(diversified[1].id, '4'); // avoids both alice AND sound s1!
   assert.equal(diversified.length, 4);
 });

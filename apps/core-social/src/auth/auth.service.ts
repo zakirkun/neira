@@ -81,6 +81,10 @@ export function toUserProfileDto(
   };
 }
 
+// Precomputed Argon2id dummy hash used to equalize login response timing when account is absent (`CS-26`)
+const DUMMY_ARGON2_HASH =
+  '$argon2id$v=19$m=19456,t=2,p=1$bmVpcmFEdW1teVNhbHQwMQ$3w5r2mH7c9kL8pQ1vX4zB6nM0jF2tY8sA5dG7hK9wR0';
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -228,6 +232,7 @@ export class AuthService {
       .limit(1);
 
     if (!user || !user.passwordHash) {
+      await verifyPassword(DUMMY_ARGON2_HASH, dto.password).catch(() => false);
       throw new UnauthorizedException({
         code: 'INVALID_CREDENTIALS',
         message: 'Invalid identifier or password',

@@ -70,6 +70,9 @@
   {/if}
 
   <section class="rounded-xl border border-border bg-surface-elevated">
+    {#if data.logs.length === 0}
+      <p class="px-5 py-10 text-center text-xs text-muted">No audit logs match the current filter.</p>
+    {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-border bg-surface/50 text-[11px] text-muted uppercase">
@@ -98,15 +101,28 @@
                 {log.targetType ?? '—'}{log.targetId ? `:${log.targetId.slice(0, 8)}` : ''}
               </td>
               <td class="max-w-md px-4 py-2.5 font-mono text-[10px] text-muted">
-                {#if log.afterState}
-                  <div class="truncate" title={JSON.stringify(log.afterState)}>
-                    after: {JSON.stringify(log.afterState)}
-                  </div>
-                {/if}
-                {#if log.beforeState}
-                  <div class="truncate text-muted/70" title={JSON.stringify(log.beforeState)}>
-                    before: {JSON.stringify(log.beforeState)}
-                  </div>
+                {#if log.beforeState || log.afterState}
+                  <details>
+                    <summary class="cursor-pointer truncate text-primary hover:underline">
+                      {log.afterState ? `after: ${JSON.stringify(log.afterState).slice(0, 72)}` : 'Inspect state diff'}
+                    </summary>
+                    <div class="mt-2 space-y-1.5 rounded border border-border bg-surface p-2">
+                      {#if log.beforeState}
+                        <div>
+                          <div class="text-[9px] font-semibold text-amber-300 uppercase">Before</div>
+                          <pre class="max-h-40 overflow-auto whitespace-pre-wrap text-[10px] text-muted">{JSON.stringify(log.beforeState, null, 2)}</pre>
+                        </div>
+                      {/if}
+                      {#if log.afterState}
+                        <div>
+                          <div class="text-[9px] font-semibold text-emerald-300 uppercase">After</div>
+                          <pre class="max-h-40 overflow-auto whitespace-pre-wrap text-[10px] text-foreground">{JSON.stringify(log.afterState, null, 2)}</pre>
+                        </div>
+                      {/if}
+                    </div>
+                  </details>
+                {:else}
+                  <span>—</span>
                 {/if}
               </td>
             </tr>
@@ -114,5 +130,6 @@
         </tbody>
       </table>
     </div>
+    {/if}
   </section>
 </div>

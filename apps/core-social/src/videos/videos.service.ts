@@ -25,6 +25,7 @@ import {
   places,
   sounds,
   userBlocks,
+  userInterests,
   users,
   videoHashtags,
   videoLikes,
@@ -251,10 +252,19 @@ export class VideosService {
       .where(eq(users.id, authorId))
       .limit(1);
 
-    await socialDb
+    // Atomic UPLOADING -> PROCESSING transition prevents concurrent double-enqueue (`CS-25`)
+    const transitioned = await socialDb
       .update(videos)
       .set({ status: 'PROCESSING' })
-      .where(eq(videos.id, videoId));
+      .where(and(eq(videos.id, videoId), eq(videos.status, 'UPLOADING')))
+      .returning({ id: videos.id });
+
+    if (transitioned.length === 0) {
+      throw new BadRequestException({
+        code: 'INVALID_VIDEO_STATE',
+        message: 'Upload has already been finalized or is no longer in UPLOADING state',
+      });
+    }
 
     const meta = (video.remixMetadata ?? {}) as Record<string, unknown>;
     const extractOriginalSound =
@@ -329,6 +339,7 @@ export class VideosService {
         id: videos.id,
         authorId: videos.authorId,
         soundId: videos.soundId,
+        placeId: videos.placeId,
         status: videos.status,
         visibility: videos.visibility,
         allowDownload: videos.allowDownload,
@@ -407,12 +418,26 @@ export class VideosService {
         })
         .where(eq(videos.id, payload.videoId));
 
-      // Attach videoReplyId to the target comment strictly upon PUBLISHED transition
-      if (nextStatus === 'PUBLISHED' && existing.remixType === 'VIDEO_REPLY' && existing.replyCommentId) {
-        await tx
-          .update(comments)
-          .set({ videoReplyId: existing.id })
-          .where(and(eq(comments.id, existing.replyCommentId), isNull(comments.deletedAt)));
+      // Attach videoReplyId and increment denormalized place/sound counters strictly on first PUBLISHED transition (`CS-25`)
+      if (nextStatus === 'PUBLISHED' && existing.status !== 'PUBLISHED') {
+        if (existing.remixType === 'VIDEO_REPLY' && existing.replyCommentId) {
+          await tx
+            .update(comments)
+            .set({ videoReplyId: existing.id })
+            .where(and(eq(comments.id, existing.replyCommentId), isNull(comments.deletedAt)));
+        }
+        if (existing.placeId) {
+          await tx
+            .update(places)
+            .set({ videosCount: sql`${places.videosCount} + 1` })
+            .where(eq(places.id, existing.placeId));
+        }
+        if (existing.soundId) {
+          await tx
+            .update(sounds)
+            .set({ usageCount: sql`${sounds.usageCount} + 1` })
+            .where(eq(sounds.id, existing.soundId));
+        }
       }
     });
 
@@ -663,49 +688,124 @@ export class VideosService {
   ): Promise<Pick<PaginatedResponse<VideoFeedItemDto>, 'data' | 'pagination'>> {
     const limit = Math.min(Math.max(1, limitRaw), 25);
     const cursor = decodeFeedCursor(cursorRaw);
+    const snapshotKey = `feed:fyp:${viewerId ?? 'guest'}:${cursor.seedTimestamp}`;
 
-    const candidateRows = await socialDb
-      .select()
-      .from(videos)
-      .where(
-        and(
-          eq(videos.status, 'PUBLISHED'),
-          eq(videos.visibility, 'PUBLIC'),
-          isNull(videos.deletedAt),
-        ),
-      )
-      .orderBy(desc(videos.publishedAt))
-      .limit(120);
+    let rankedIds: string[] | null = null;
+    if (cursor.offset > 0) {
+      const cachedSnapshot = await this.redis.get(snapshotKey).catch(() => null);
+      if (cachedSnapshot) {
+        try {
+          const parsed = JSON.parse(cachedSnapshot) as unknown;
+          if (Array.isArray(parsed)) {
+            rankedIds = parsed.filter((id): id is string => typeof id === 'string');
+          }
+        } catch {
+          rankedIds = null;
+        }
+      }
+    }
 
-    const scored = candidateRows
-      .map((row) => ({
-        row,
-        score: scoreFeedCandidate({
-          id: row.id,
-          authorId: row.authorId,
-          soundId: row.soundId,
-          viewsCount: row.viewsCount,
-          likesCount: row.likesCount,
-          commentsCount: row.commentsCount,
-          bookmarksCount: row.bookmarksCount,
-          sharesCount: row.sharesCount,
-          publishedAt: row.publishedAt ?? row.createdAt,
-        }),
-      }))
-      .sort((a, b) => b.score - a.score)
-      .map((entry) => entry.row);
+    if (!rankedIds) {
+      const [candidateRows, blockedIds, seenIdsList, interestRows] = await Promise.all([
+        socialDb
+          .select()
+          .from(videos)
+          .where(
+            and(
+              eq(videos.status, 'PUBLISHED'),
+              eq(videos.visibility, 'PUBLIC'),
+              isNull(videos.deletedAt),
+            ),
+          )
+          .orderBy(desc(videos.publishedAt))
+          .limit(150),
+        this.accessControl.getBlockedUserIds(viewerId),
+        viewerId
+          ? this.redis.smembers(`feed:seen:${viewerId}`).catch(() => [] as string[])
+          : Promise.resolve([] as string[]),
+        viewerId
+          ? socialDb
+              .select({ tag: userInterests.tag, weight: userInterests.weight })
+              .from(userInterests)
+              .where(eq(userInterests.userId, viewerId))
+              .orderBy(desc(userInterests.weight))
+              .limit(40)
+          : Promise.resolve([] as Array<{ tag: string; weight: number }>),
+      ]);
 
-    const diversified = applyAuthorDiversityGuard(scored);
-    const pageRows = diversified.slice(cursor.offset, cursor.offset + limit);
-    const hasMore = cursor.offset + limit < diversified.length;
+      const visibleCandidates = candidateRows.filter((row) => !blockedIds.has(row.authorId));
+      const seenSet = new Set<string>(seenIdsList);
+
+      // Map user interest weights onto candidate videos via video_hashtags (`CS-22`)
+      const affinityByVideo = new Map<string, number>();
+      if (interestRows.length > 0 && visibleCandidates.length > 0) {
+        const interestMap = new Map<string, number>();
+        for (const row of interestRows) {
+          interestMap.set(row.tag.toLowerCase(), row.weight);
+        }
+        const tagLinks = await socialDb
+          .select({ videoId: videoHashtags.videoId, tag: hashtags.name })
+          .from(videoHashtags)
+          .innerJoin(hashtags, eq(videoHashtags.hashtagId, hashtags.id))
+          .where(
+            inArray(
+              videoHashtags.videoId,
+              visibleCandidates.map((c) => c.id),
+            ),
+          );
+
+        for (const link of tagLinks) {
+          const weight = interestMap.get(link.tag.toLowerCase());
+          if (weight) {
+            const current = affinityByVideo.get(link.videoId) ?? 0;
+            affinityByVideo.set(link.videoId, Math.min(3.0, current + weight * 0.2));
+          }
+        }
+      }
+
+      const rankGroup = (group: typeof visibleCandidates) =>
+        applyAuthorDiversityGuard(
+          group
+            .map((row) => ({
+              row,
+              score: scoreFeedCandidate(
+                {
+                  id: row.id,
+                  authorId: row.authorId,
+                  soundId: row.soundId,
+                  viewsCount: row.viewsCount,
+                  likesCount: row.likesCount,
+                  commentsCount: row.commentsCount,
+                  bookmarksCount: row.bookmarksCount,
+                  sharesCount: row.sharesCount,
+                  publishedAt: row.publishedAt ?? row.createdAt,
+                  affinityBoost: affinityByVideo.get(row.id) ?? 0,
+                },
+                cursor.seedTimestamp,
+              ),
+            }))
+            .sort((a, b) => b.score - a.score)
+            .map((entry) => entry.row),
+        );
+
+      const unseen = visibleCandidates.filter((row) => !seenSet.has(row.id));
+      const seen = visibleCandidates.filter((row) => seenSet.has(row.id));
+      // Prioritize unseen videos first, appending seen videos only after unseen pool is exhausted
+      const ordered = [...rankGroup(unseen), ...rankGroup(seen)];
+      rankedIds = ordered.map((r) => r.id);
+
+      if (rankedIds.length > 0) {
+        await this.redis.set(snapshotKey, JSON.stringify(rankedIds), 300).catch(() => undefined);
+      }
+    }
+
+    const pageIds = rankedIds.slice(cursor.offset, cursor.offset + limit);
+    const hasMore = cursor.offset + limit < rankedIds.length;
     const nextCursor = hasMore
       ? encodeFeedCursor({ offset: cursor.offset + limit, seedTimestamp: cursor.seedTimestamp })
       : null;
 
-    const hydrated = await this.hydrateVideos(
-      pageRows.map((r) => r.id),
-      viewerId,
-    );
+    const hydrated = await this.hydrateVideos(pageIds, viewerId);
     return {
       data: hydrated,
       pagination: { nextCursor, hasMore, limit },
@@ -861,6 +961,8 @@ export class VideosService {
         aspectRatio: r.video.aspectRatio,
         remixType: r.video.remixType as VideoFeedItemDto['remixType'],
         parentVideoId: r.video.parentVideoId,
+        replyCommentId: r.video.replyCommentId,
+        remixMetadata: (r.video.remixMetadata as Record<string, unknown> | null) ?? null,
         allowComments: r.video.allowComments,
         allowDuet: r.video.allowDuet,
         allowStitch: r.video.allowStitch,

@@ -2,17 +2,41 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
+
+  function healthBadgeClasses(health: string): string {
+    switch (health) {
+      case 'UP':
+        return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+      case 'DEGRADED':
+        return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+      case 'WORKER':
+        return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+      default:
+        return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+    }
+  }
 </script>
 
 <div class="mx-auto max-w-6xl space-y-6">
-  <header class="space-y-1">
-    <p class="text-xs font-semibold tracking-wider text-primary uppercase">
-      Phase 4 — Live Dynamic RBAC & Trust Operations
-    </p>
-    <h1 class="text-2xl font-bold tracking-tight">Neira Operations Dashboard</h1>
-    <p class="text-sm text-muted">
-      Real-time Trust & Safety moderation queue, FFmpeg transcoding health, Banda Neira curation, and dynamic RBAC governance.
-    </p>
+  <header class="flex flex-wrap items-start justify-between gap-4">
+    <div class="space-y-1">
+      <p class="text-xs font-semibold tracking-wider text-primary uppercase">
+        Neira Operations Control Plane
+      </p>
+      <h1 class="text-2xl font-bold tracking-tight">Neira Operations Dashboard</h1>
+      <p class="text-sm text-muted">
+        Real-time Trust & Safety moderation queue, FFmpeg transcoding health, Banda Neira curation, and dynamic RBAC governance.
+      </p>
+    </div>
+    <span
+      class="rounded-full border px-3 py-1 text-xs font-semibold uppercase {data.overallHealth === 'ok'
+        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+        : data.overallHealth === 'degraded'
+          ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
+          : 'border-rose-500/30 bg-rose-500/15 text-rose-300'}"
+    >
+      System: {data.overallHealth}
+    </span>
   </header>
 
   {#if data.overview}
@@ -64,11 +88,16 @@
   <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {#each data.services as svc (svc.name)}
       <div class="rounded-xl border border-border bg-surface-elevated p-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold text-foreground">{svc.name}</h2>
-          <span class="rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-medium text-primary">
-            {svc.port ? `:${svc.port}` : 'RabbitMQ Worker'}
-          </span>
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="truncate text-sm font-semibold text-foreground">{svc.name}</h2>
+          <div class="flex items-center gap-1.5">
+            {#if svc.port}
+              <span class="font-mono text-[11px] text-muted">:{svc.port}</span>
+            {/if}
+            <span class="rounded-full border px-2 py-0.5 text-[10px] font-semibold {healthBadgeClasses(svc.health)}">
+              {svc.health}
+            </span>
+          </div>
         </div>
         <p class="mt-1.5 text-xs text-muted">{svc.role}</p>
       </div>

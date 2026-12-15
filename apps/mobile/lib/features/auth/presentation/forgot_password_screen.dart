@@ -239,6 +239,25 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                         )
                       : const Text('Update Password'),
                 ),
+                const SizedBox(height: 10),
+                TextButton(
+                  key: const Key('forgot_change_account_btn'),
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          _otpController.clear();
+                          setState(() {
+                            _otpRequested = false;
+                            _resetToken = null;
+                            _maskedPhone = null;
+                            _error = null;
+                          });
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _captchaController.resetAndRefresh();
+                          });
+                        },
+                  child: const Text('Change Account or Resend Code'),
+                ),
               ],
             ],
           ),

@@ -53,6 +53,12 @@ const assignStaffRolesSchema = z.object({
   roleIds: z.array(z.string().uuid()),
 });
 
+const updateStaffSchema = z.object({
+  fullName: z.string().trim().min(2).max(120).optional(),
+  isActive: z.boolean().optional(),
+  newPassword: z.string().min(8).max(128).optional(),
+});
+
 @Injectable()
 export class AdminAuthService {
   constructor(
@@ -403,6 +409,72 @@ export class AdminAuthService {
       targetId: staffId,
       beforeState: { roleIds: prevRoles.map((r) => r.roleId) },
       afterState: { roleIds: dto.roleIds },
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
+
+    const staff = await this.listStaff();
+    return staff.find((s) => s.id === staffId)!;
+  }
+
+  async updateStaff(
+    actor: AdminAccessContext,
+    staffId: string,
+    rawBody: unknown,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<AdminStaffSummaryDto> {
+    const dto = parseWithSchema(updateStaffSchema, rawBody);
+
+    const [target] = await adminDb
+      .select()
+      .from(adminUsers)
+      .where(eq(adminUsers.id, staffId))
+      .limit(1);
+
+    if (!target) {
+      throw new NotFoundException({ code: 'STAFF_NOT_FOUND', message: 'Staff account not found' });
+    }
+
+    if (target.isSuperAdmin && !actor.admin.isSuperAdmin) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_REQUIRED',
+        message: 'Only Super Admins can modify Super Admin accounts',
+      });
+    }
+
+    if (dto.isActive === false && target.id === actor.admin.id) {
+      throw new ForbiddenException({
+        code: 'CANNOT_SELF_DEACTIVATE',
+        message: 'You cannot deactivate your own admin account',
+      });
+    }
+
+    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    if (dto.fullName !== undefined) patch.fullName = dto.fullName;
+    if (dto.isActive !== undefined) patch.isActive = dto.isActive;
+    if (dto.newPassword !== undefined) {
+      patch.passwordHash = await hashAdminPassword(dto.newPassword);
+    }
+
+    await adminDb.update(adminUsers).set(patch).where(eq(adminUsers.id, staffId));
+    await this.redis.invalidateAdminAccess(staffId);
+
+    await this.audit.record({
+      adminUserId: actor.admin.id,
+      action:
+        dto.isActive === false
+          ? 'ADMIN_STAFF_DEACTIVATED'
+          : dto.newPassword
+            ? 'ADMIN_STAFF_PASSWORD_RESET'
+            : 'ADMIN_STAFF_UPDATED',
+      targetType: 'ADMIN_USER',
+      targetId: staffId,
+      beforeState: { fullName: target.fullName, isActive: target.isActive },
+      afterState: {
+        fullName: dto.fullName ?? target.fullName,
+        isActive: dto.isActive ?? target.isActive,
+        passwordReset: Boolean(dto.newPassword),
+      },
       ipAddress: meta?.ipAddress,
       userAgent: meta?.userAgent,
     });

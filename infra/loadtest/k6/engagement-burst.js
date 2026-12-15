@@ -34,19 +34,20 @@ export default function () {
 
   // Watch telemetry batch ingestion (Redis write-behind counters)
   const telemetryRes = http.post(
-    `${BASE_URL}/api/v1/telemetry/watch`,
+    `${BASE_URL}/api/v1/telemetry/watch-batch`,
     JSON.stringify({
       events: [
         {
           videoId: VIDEO_ID,
           watchDurationMs: 11200,
-          videoDurationMs: 12000,
-          completed: true,
-          loopCount: 1,
+          completionRatio: 0.93,
+          didLoop: true,
+          didSkipFast: false,
+          sourceFeed: 'FOR_YOU',
         },
       ],
     }),
-    { headers, tags: { endpoint: 'telemetry_watch' } },
+    { headers, tags: { endpoint: 'telemetry_watch_batch' } },
   );
   check(telemetryRes, {
     'telemetry accepted (200/202/401)': (r) => [200, 201, 202, 401].includes(r.status),

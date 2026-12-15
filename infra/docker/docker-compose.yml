@@ -97,8 +97,8 @@ services:
       - neira-net
 
   minio:
-    # Community-maintained MinIO mirror (upstream Docker Hub minio/minio images were removed)
-    image: pgsty/minio:latest
+    # Community-maintained MinIO mirror (pin explicit release tag; override via MINIO_IMAGE in .env)
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2025-04-22T22-12-26Z}
     container_name: neira-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -119,7 +119,7 @@ services:
       - neira-net
 
   minio-init:
-    image: pgsty/mc:latest
+    image: ${MC_IMAGE:-pgsty/mc:RELEASE.2025-04-16T18-13-26Z}
     container_name: neira-minio-init
     depends_on:
       minio:
@@ -133,7 +133,7 @@ services:
       mc anonymous set none local/neira-raw;
       mc anonymous set none local/neira-media;
       mc anonymous set none local/neira-assets;
-      mc ilm rule add --expire-days 7 local/neira-raw || true;
+      mc ilm rule ls local/neira-raw 2>/dev/null | grep -q '7d' || mc ilm rule add --expire-days 7 local/neira-raw || true;
       echo 'MinIO private buckets initialized successfully (gateway proxy only).';
       "
     networks:
@@ -302,6 +302,7 @@ services:
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
       ADMIN_INTERNAL_API_KEY: ${ADMIN_INTERNAL_API_KEY:-}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      METRICS_SCRAPE_TOKEN: ${METRICS_SCRAPE_TOKEN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:4000}
     depends_on:
       redis:
@@ -309,9 +310,11 @@ services:
       minio:
         condition: service_healthy
       core-social:
-        condition: service_started
+        condition: service_healthy
       admin-rbac:
-        condition: service_started
+        condition: service_healthy
+      whatsapp:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-3000}:3000"
     networks:
@@ -332,8 +335,13 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-neira_minio_access}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
       MINIO_PUBLIC_MEDIA_BASE_URL: ${MINIO_PUBLIC_MEDIA_BASE_URL:-http://localhost:8080/media}
+      MEDIA_SCRATCH_DIR: /tmp/neira-media-scratch
       FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
       FFMPEG_PRESET: ${FFMPEG_PRESET:-veryfast}
+    tmpfs:
+      - /tmp/neira-media-scratch:size=2G,uid=1000,gid=1000
+    mem_limit: 2g
+    cpus: 2.0
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -370,7 +378,7 @@ services:
     container_name: neira-admin-web
     restart: unless-stopped
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${ADMIN_WEB_NODE_ENV:-production}
       PORT: 4000
       PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Neira Ops}
       INTERNAL_API_GATEWAY_URL: http://gateway:3000
@@ -381,7 +389,7 @@ services:
       ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-false}
     depends_on:
       gateway:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "127.0.0.1:${ADMIN_WEB_PORT:-4000}:4000"
     networks:

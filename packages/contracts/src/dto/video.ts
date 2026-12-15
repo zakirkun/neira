@@ -84,6 +84,8 @@ export interface VideoFeedItemDto {
   aspectRatio: number | null;
   remixType: RemixType;
   parentVideoId: string | null;
+  replyCommentId?: string | null;
+  remixMetadata?: Record<string, unknown> | null;
   allowComments: boolean;
   allowDuet: boolean;
   allowStitch: boolean;

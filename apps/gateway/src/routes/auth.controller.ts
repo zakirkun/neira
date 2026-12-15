@@ -212,6 +212,7 @@ export class AuthGatewayController {
   }
 
   @Public()
+  @UseGuards(ClientBootTokenGuard)
   @RateLimit({ limit: 30, windowSec: 60 })
   @Post('refresh')
   refresh(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {

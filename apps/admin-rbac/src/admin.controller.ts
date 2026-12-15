@@ -35,6 +35,7 @@ import { RbacService } from './rbac/rbac.service';
 import {
   PublicAdmin,
   RequireAdminPermission,
+  RequireAnyAdminPermission,
   type AdminAuthenticatedRequest,
 } from './rbac/admin-auth.guard';
 import { ModerationService } from './moderation/moderation.service';
@@ -133,9 +134,25 @@ export class AdminRbacController {
     return this.ok(data, req);
   }
 
+  @RequireAdminPermission(PERMISSIONS.RBAC_ROLE_WRITE)
+  @Patch('staff/:id')
+  async updateStaff(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Req() req: AdminAuthenticatedRequest,
+  ): Promise<ApiResponse<AdminStaffSummaryDto>> {
+    const data = await this.authService.updateStaff(req.adminAccess!, id, body, {
+      ipAddress: ip,
+      userAgent,
+    });
+    return this.ok(data, req);
+  }
+
   // --- Dynamic RBAC Roles, Permissions & Hierarchical Menus ---
 
-  @RequireAdminPermission(PERMISSIONS.RBAC_ROLE_READ)
+  @RequireAnyAdminPermission(PERMISSIONS.RBAC_ROLE_READ, PERMISSIONS.RBAC_MENU_READ)
   @Get('rbac/permissions')
   async listPermissions(
     @Req() req: AdminAuthenticatedRequest,

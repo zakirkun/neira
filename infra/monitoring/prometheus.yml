@@ -2,12 +2,23 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Configure Alertmanager endpoint in production (e.g. alertmanager:9093)
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ['alertmanager:9093']
+
 rule_files:
   - /etc/prometheus/alert-rules.yml
 
 scrape_configs:
   - job_name: 'neira-gateway'
     metrics_path: /metrics
+    # In production with METRICS_SCRAPE_TOKEN enabled on gateway-service, mount the token
+    # secret file at /etc/prometheus/metrics_token and uncomment:
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/metrics_token
     static_configs:
       - targets: ['gateway:3000']
         labels:

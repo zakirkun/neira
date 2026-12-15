@@ -1,13 +1,23 @@
 groups:
   - name: neira-slo-alerts
     rules:
+      - alert: NeiraGatewayDown
+        expr: up{job="neira-gateway"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Neira API Gateway scrape target is DOWN"
+          description: "Prometheus cannot scrape gateway:3000/metrics for over 1 minute."
+
       - alert: NeiraGatewayHigh5xxErrorRate
         expr: |
           (
             sum(rate(neira_http_requests_total{status_class="5xx"}[5m]))
             /
-            clamp_min(sum(rate(neira_http_requests_total[5m])), 1)
+            clamp_min(sum(rate(neira_http_requests_total[5m])), 0.001)
           ) > 0.01
+          and sum(rate(neira_http_requests_total[5m])) > 0.05
         for: 3m
         labels:
           severity: critical
@@ -27,6 +37,15 @@ groups:
         annotations:
           summary: "Neira API Gateway p95 latency exceeded 500ms"
           description: "p95 gateway latency breached the 500ms SLO threshold."
+
+      - alert: NeiraGatewayHighRateLimitBlocks
+        expr: sum(rate(neira_rate_limit_blocked_total[5m])) > 5
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated Neira Gateway rate-limit blocks (>5/s)"
+          description: "Investigate potential abusive traffic or misconfigured client retry loops."
 
       - alert: NeiraGatewayHighMemoryRss
         expr: neira_process_resident_memory_bytes > 536870912

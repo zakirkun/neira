@@ -512,19 +512,22 @@ export class EngagementService {
       throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not permitted to delete comment' });
     }
 
-    await socialDb
+    const deleted = await socialDb
       .update(comments)
       .set({ status: 'DELETED', deletedAt: new Date() })
-      .where(eq(comments.id, commentId));
+      .where(and(eq(comments.id, commentId), isNull(comments.deletedAt)))
+      .returning({ id: comments.id });
 
-    if (comment.parentCommentId) {
-      await socialDb
-        .update(comments)
-        .set({ repliesCount: sql`GREATEST(${comments.repliesCount} - 1, 0)` })
-        .where(eq(comments.id, comment.parentCommentId));
+    if (deleted.length > 0) {
+      if (comment.parentCommentId) {
+        await socialDb
+          .update(comments)
+          .set({ repliesCount: sql`GREATEST(${comments.repliesCount} - 1, 0)` })
+          .where(eq(comments.id, comment.parentCommentId));
+      }
+
+      await this.counterSync.incrementVideoCounter(comment.videoId, 'comments', -1);
     }
-
-    await this.counterSync.incrementVideoCounter(comment.videoId, 'comments', -1);
     return { deleted: true };
   }
 

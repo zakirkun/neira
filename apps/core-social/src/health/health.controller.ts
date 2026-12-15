@@ -1,25 +1,20 @@
 import { Controller, Get, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import Redis from 'ioredis';
-import { S3Client, HeadBucketCommand } from '@aws-sdk/client-s3';
 import { buildLivenessPayload, runReadinessChecks } from '@neira/common';
-import { MINIO_BUCKETS } from '@neira/contracts';
 import { socialDbPool } from '../db/client';
 import { PublicInternal } from '../common/internal-service.guard';
+import { RabbitMqService } from '../common/rabbitmq.service';
+import { RedisService } from '../common/redis.service';
+import { StorageService } from '../common/storage.service';
 
 @PublicInternal()
 @Controller('health')
 export class HealthController {
-  private readonly redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
-  private readonly s3 = new S3Client({
-    endpoint: `http://${process.env.MINIO_ENDPOINT ?? 'localhost'}:${process.env.MINIO_PORT ?? 9000}`,
-    region: 'us-east-1',
-    forcePathStyle: true,
-    credentials: {
-      accessKeyId: process.env.MINIO_ACCESS_KEY ?? 'neira_minio_access',
-      secretAccessKey: process.env.MINIO_SECRET_KEY ?? 'neira_minio_secret_key',
-    },
-  });
+  constructor(
+    private readonly redis: RedisService,
+    private readonly storage: StorageService,
+    private readonly rabbitmq: RabbitMqService,
+  ) {}
 
   @Get('live')
   getLive() {
@@ -34,18 +29,16 @@ export class HealthController {
         return { status: 'up' };
       },
       redis: async () => {
-        const client = new Redis(this.redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
-        try {
-          await client.connect();
-          const pong = await client.ping();
-          return { status: pong === 'PONG' ? 'up' : 'down' };
-        } finally {
-          client.disconnect();
-        }
+        const pong = await this.redis.ping();
+        return { status: pong === 'PONG' ? 'up' : 'down' };
       },
       minio: async () => {
-        await this.s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKETS.MEDIA }));
-        return { status: 'up' };
+        const ok = await this.storage.checkHealth();
+        return { status: ok ? 'up' : 'down' };
+      },
+      rabbitmq: async () => {
+        const ok = await this.rabbitmq.checkHealth();
+        return { status: ok ? 'up' : 'down' };
       },
     });
 

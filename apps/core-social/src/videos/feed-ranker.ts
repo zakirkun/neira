@@ -62,17 +62,31 @@ export function scoreFeedCandidate(
 }
 
 /**
- * Diversity guardrail: avoids placing two consecutive items from the same author
- * when an alternative candidate exists later in the window.
+ * Diversity guardrail: avoids placing two consecutive items from the same author or
+ * reusing the same sound back-to-back when an alternative candidate exists later in the window (`CS-22`).
  */
-export function applyAuthorDiversityGuard<T extends { authorId: string }>(items: readonly T[]): T[] {
+export function applyAuthorDiversityGuard<
+  T extends { authorId: string; soundId?: string | null },
+>(items: readonly T[]): T[] {
   const remaining = [...items];
   const ordered: T[] = [];
 
   while (remaining.length > 0) {
-    const lastAuthor = ordered.length > 0 ? ordered[ordered.length - 1].authorId : null;
-    const nextIdx = remaining.findIndex((item) => item.authorId !== lastAuthor);
-    const chosenIdx = nextIdx >= 0 ? nextIdx : 0;
+    const prev = ordered.length > 0 ? ordered[ordered.length - 1] : null;
+    const lastAuthor = prev?.authorId ?? null;
+    const lastSound = prev?.soundId ?? null;
+
+    let chosenIdx = remaining.findIndex(
+      (item) =>
+        item.authorId !== lastAuthor && (!lastSound || !item.soundId || item.soundId !== lastSound),
+    );
+    if (chosenIdx < 0) {
+      chosenIdx = remaining.findIndex((item) => item.authorId !== lastAuthor);
+    }
+    if (chosenIdx < 0) {
+      chosenIdx = 0;
+    }
+
     ordered.push(remaining.splice(chosenIdx, 1)[0]);
   }
 

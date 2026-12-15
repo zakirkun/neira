@@ -120,3 +120,39 @@ test('formatAuditLogsCsv escapes quotes, commas, and spreadsheet formulas safely
   assert.ok(lines[1].includes('RBAC_ROLE_UPDATED'));
   assert.ok(lines[1].includes('""New, Role""'));
 });
+
+test('buildHierarchicalMenuTree breaks multi-hop parent cycles safely without stack overflow', () => {
+  const cyclicRows = [
+    {
+      id: 'm-a',
+      parentId: 'm-b',
+      code: 'a',
+      label: 'Menu A',
+      routePath: '/admin/a',
+      iconKey: 'cpu',
+      sectionGroup: 'SYSTEM',
+      sortOrder: 1,
+      isVisible: true,
+      isActive: true,
+    },
+    {
+      id: 'm-b',
+      parentId: 'm-a',
+      code: 'b',
+      label: 'Menu B',
+      routePath: '/admin/b',
+      iconKey: 'cpu',
+      sectionGroup: 'SYSTEM',
+      sortOrder: 2,
+      isVisible: true,
+      isActive: true,
+    },
+  ];
+
+  const tree = buildHierarchicalMenuTree(cyclicRows, new Map());
+  assert.equal(tree.length, 2);
+  assert.deepEqual(
+    tree.map((n) => n.code),
+    ['a', 'b'],
+  );
+});

@@ -106,6 +106,21 @@ export class AdminOpsGatewayController {
     });
   }
 
+  @Patch('staff/:id')
+  updateStaff(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'admin-rbac',
+      path: `/internal/admin/staff/${encodeURIComponent(id)}`,
+      method: 'PATCH',
+      body,
+    });
+  }
+
   @Get('rbac/permissions')
   listPermissions(@Req() req: AuthenticatedRequest, @Res() res: Response) {
     return this.downstream.forward(req, res, {

@@ -53,7 +53,9 @@ const createPlaceSchema = z.object({
   slug: z.string().trim().min(2).max(120).optional(),
   region: z.string().trim().min(2).max(160).default('Banda Neira, Maluku'),
   countryCode: z.string().trim().min(2).max(4).default('ID'),
-  category: z.string().trim().min(2).max(32).default('LANDMARK'),
+  category: z
+    .enum(['ISLAND', 'HERITAGE', 'CULINARY', 'NATURE', 'CITY', 'OTHER'])
+    .default('HERITAGE'),
   description: z.string().trim().max(1500).optional(),
   coverUrl: z.string().trim().url().max(1000).optional(),
   latitude: z.coerce.number(),
@@ -657,8 +659,24 @@ export class AdminContentService {
       });
     }
 
-    const list = await this.listCollections();
-    return list.find((c) => c.id === collectionId)!;
+    const [itemCountRow] = await socialDb
+      .select({ total: count() })
+      .from(collectionVideos)
+      .where(eq(collectionVideos.collectionId, collectionId));
+
+    return {
+      id: updated.id,
+      slug: updated.slug,
+      title: updated.title,
+      subtitle: updated.subtitle,
+      description: updated.regionTag,
+      coverUrl: updated.coverUrl,
+      placeId: updated.placeId,
+      isFeatured: updated.isPublished,
+      sortOrder: updated.sortOrder,
+      itemsCount: Number(itemCountRow?.total ?? 0),
+      createdAt: updated.createdAt.toISOString(),
+    };
   }
 
   async addVideoToCollection(

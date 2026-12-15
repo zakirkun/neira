@@ -4,6 +4,8 @@
   import type { ActionData, PageData } from './$types';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
+
+  let editingCollectionId = $state<string | null>(null);
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6">
@@ -67,28 +69,42 @@
           value="Banda Neira"
           class="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground"
         />
-        <div class="flex items-center gap-3 text-xs">
+        <input
+          name="coverUrl"
+          type="url"
+          placeholder="Cover image URL (optional)"
+          class="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground"
+        />
+        <div class="flex items-center justify-between gap-3 text-xs">
           <input
             name="sortOrder"
             type="number"
+            min="0"
+            max="9999"
             value="10"
-            class="w-24 rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-foreground"
+            class="w-20 rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-foreground"
           />
           <label class="inline-flex items-center gap-1.5">
             <input type="checkbox" name="isFeatured" checked class="accent-primary" />
             <span>Published</span>
           </label>
+          <button
+            type="submit"
+            class="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
+          >
+            Create Collection
+          </button>
         </div>
-        <button
-          type="submit"
-          class="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90"
-        >
-          Create Collection
-        </button>
       </form>
     </section>
   {/if}
 
+  {#if data.collections.length === 0}
+    <div class="rounded-xl border border-dashed border-border bg-surface-elevated/60 p-10 text-center">
+      <p class="text-sm font-medium text-foreground">No curated story collections yet</p>
+      <p class="mt-1 text-xs text-muted">Create a themed Neira Trail above to feature videos on the mobile Places tab.</p>
+    </div>
+  {:else}
   <section class="space-y-4">
     {#each data.collections as col (col.id)}
       <article class="rounded-xl border border-border bg-surface-elevated p-5">
@@ -109,14 +125,100 @@
           </div>
 
           {#if data.canWrite}
-            <form method="POST" action="?/deleteCollection" use:enhance>
-              <input type="hidden" name="collectionId" value={col.id} />
-              <button type="submit" class="p-1 text-muted hover:text-rose-400" title="Delete collection">
-                <Trash2 class="h-4 w-4" />
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                onclick={() => (editingCollectionId = editingCollectionId === col.id ? null : col.id)}
+                class="rounded border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:border-primary hover:text-foreground"
+              >
+                {editingCollectionId === col.id ? 'Close' : 'Edit'}
               </button>
-            </form>
+              <form
+                method="POST"
+                action="?/deleteCollection"
+                use:enhance
+                onsubmit={(e) => {
+                  if (!confirm(`Delete curated collection "${col.title}"?`)) e.preventDefault();
+                }}
+              >
+                <input type="hidden" name="collectionId" value={col.id} />
+                <button type="submit" class="p-1 text-muted hover:text-rose-400" title="Delete collection">
+                  <Trash2 class="h-4 w-4" />
+                </button>
+              </form>
+            </div>
           {/if}
         </div>
+
+        {#if data.canWrite && editingCollectionId === col.id}
+          <form
+            method="POST"
+            action="?/updateCollection"
+            use:enhance={() => {
+              return async ({ result, update }) => {
+                if (result.type === 'success') editingCollectionId = null;
+                await update();
+              };
+            }}
+            class="mt-3 grid gap-2.5 border-t border-border pt-3 md:grid-cols-3"
+          >
+            <input type="hidden" name="collectionId" value={col.id} />
+            <input
+              name="title"
+              required
+              value={col.title}
+              class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <input
+              name="subtitle"
+              value={col.subtitle ?? ''}
+              placeholder="Subtitle"
+              class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <select
+              name="placeId"
+              class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+            >
+              <option value="" selected={!col.placeId}>Link to Place (optional)</option>
+              {#each data.places as place (place.id)}
+                <option value={place.id} selected={col.placeId === place.id}>{place.name}</option>
+              {/each}
+            </select>
+            <input
+              name="regionTag"
+              value={col.description ?? 'Banda Neira'}
+              placeholder="Region Tag"
+              class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <input
+              name="coverUrl"
+              type="url"
+              value={col.coverUrl ?? ''}
+              placeholder="Cover URL (optional)"
+              class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <input
+                name="sortOrder"
+                type="number"
+                min="0"
+                max="9999"
+                value={col.sortOrder}
+                class="w-20 rounded border border-border bg-surface px-2 py-1.5 text-xs text-foreground"
+              />
+              <label class="inline-flex items-center gap-1">
+                <input type="checkbox" name="isFeatured" checked={col.isFeatured} class="accent-primary" />
+                <span>Published</span>
+              </label>
+              <button
+                type="submit"
+                class="rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        {/if}
 
         {#if data.canWrite}
           <form method="POST" action="?/addVideo" use:enhance class="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
@@ -130,6 +232,8 @@
             <input
               name="sortOrder"
               type="number"
+              min="0"
+              max="9999"
               value={col.itemsCount + 1}
               class="w-20 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
             />
@@ -144,4 +248,5 @@
       </article>
     {/each}
   </section>
+  {/if}
 </div>

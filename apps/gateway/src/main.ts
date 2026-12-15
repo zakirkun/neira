@@ -6,6 +6,8 @@ import {
   createServiceLogger,
   GlobalExceptionFilter,
   loadRootEnv,
+  resolveInternalServiceKey,
+  resolveRequiredSecret,
 } from '@neira/common';
 import { AppModule } from './app.module';
 import { securityHeadersMiddleware } from './common/security-headers.middleware';
@@ -30,6 +32,17 @@ export function resolveAllowedCorsOrigins(): string[] | false {
 }
 
 async function bootstrap() {
+  if (process.env.NODE_ENV === 'production') {
+    resolveRequiredSecret(['JWT_ACCESS_SECRET'], { label: 'JWT_ACCESS_SECRET' });
+    resolveRequiredSecret(['GATEWAY_TOKEN_SECRET'], { label: 'GATEWAY_TOKEN_SECRET' });
+    resolveRequiredSecret(['ADMIN_JWT_SECRET'], { label: 'ADMIN_JWT_SECRET' });
+    resolveRequiredSecret(['ADMIN_INTERNAL_API_KEY'], { label: 'ADMIN_INTERNAL_API_KEY' });
+    resolveRequiredSecret(['MEDIA_PROXY_SIGNING_SECRET'], { label: 'MEDIA_PROXY_SIGNING_SECRET' });
+    resolveRequiredSecret(['MINIO_ACCESS_KEY'], { minLength: 8, label: 'MINIO_ACCESS_KEY' });
+    resolveRequiredSecret(['MINIO_SECRET_KEY'], { minLength: 8, label: 'MINIO_SECRET_KEY' });
+    resolveInternalServiceKey();
+  }
+
   const logger = createServiceLogger('gateway-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true, bodyParser: false });
 

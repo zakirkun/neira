@@ -84,6 +84,11 @@ export class RedisService implements OnModuleDestroy {
     return this.client.sadd(key, ...members);
   }
 
+  async smembers(key: string): Promise<string[]> {
+    await this.ensureConnected();
+    return this.client.smembers(key);
+  }
+
   async scard(key: string): Promise<number> {
     await this.ensureConnected();
     return this.client.scard(key);

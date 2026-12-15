@@ -218,7 +218,7 @@ async function createDefaultBaileysSocket(authDir: string): Promise<{
 
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
   const { version } = await fetchLatestBaileysVersion().catch(() => ({
-    version: [2, 3000, 1020608496] as [number, number, number],
+    version: [2, 3000, 1025190524] as [number, number, number],
   }));
 
   const socket = makeWASocket({

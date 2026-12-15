@@ -5,12 +5,17 @@ import {
   createServiceLogger,
   GlobalExceptionFilter,
   loadRootEnv,
+  resolveInternalServiceKey,
 } from '@neira/common';
 import { AppModule } from './app.module';
 
 loadRootEnv();
 
 async function bootstrap() {
+  if (process.env.NODE_ENV === 'production') {
+    resolveInternalServiceKey();
+  }
+
   const logger = createServiceLogger('whatsapp-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
 

@@ -85,6 +85,17 @@ export class RabbitMqService implements OnModuleDestroy {
     return this.connecting;
   }
 
+  async checkHealth(): Promise<boolean> {
+    if (process.env.DISABLE_RABBITMQ === 'true') return true;
+    if (this.handle) return true;
+    try {
+      await this.getHandle();
+      return Boolean(this.handle);
+    } catch {
+      return false;
+    }
+  }
+
   private scheduleReconnect(): void {
     if (
       this.isShuttingDown ||

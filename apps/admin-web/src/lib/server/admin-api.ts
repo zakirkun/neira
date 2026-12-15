@@ -134,3 +134,42 @@ export async function adminGatewayRaw(
     signal: AbortSignal.timeout(12000),
   });
 }
+
+export interface GatewayReadinessSnapshot {
+  gatewayReachable: boolean;
+  overallStatus: 'ok' | 'degraded' | 'unreachable';
+  checks: Record<string, { status: 'up' | 'down' }>;
+}
+
+export async function fetchGatewayReadiness(): Promise<GatewayReadinessSnapshot> {
+  try {
+    const res = await fetch(`${getGatewayBaseUrl()}/health/ready`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3500),
+    });
+    const payload = (await res.json().catch(() => null)) as {
+      status?: string;
+      checks?: Record<string, { status?: string }>;
+    } | null;
+
+    const checks: Record<string, { status: 'up' | 'down' }> = {};
+    if (payload?.checks && typeof payload.checks === 'object') {
+      for (const [key, val] of Object.entries(payload.checks)) {
+        checks[key] = { status: val?.status === 'up' ? 'up' : 'down' };
+      }
+    }
+
+    return {
+      gatewayReachable: true,
+      overallStatus: res.ok && payload?.status === 'ok' ? 'ok' : 'degraded',
+      checks,
+    };
+  } catch {
+    return {
+      gatewayReachable: false,
+      overallStatus: 'unreachable',
+      checks: {},
+    };
+  }
+}

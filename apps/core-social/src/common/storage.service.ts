@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { HeadBucketCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { MINIO_BUCKETS } from '@neira/contracts';
-import { signMediaUploadTicket } from '@neira/common';
+import { resolveRequiredSecret, signMediaUploadTicket } from '@neira/common';
 
 @Injectable()
 export class StorageService {
@@ -17,13 +17,30 @@ export class StorageService {
       region: 'us-east-1',
       forcePathStyle: true,
       credentials: {
-        accessKeyId: process.env.MINIO_ACCESS_KEY ?? 'neira_minio_access',
-        secretAccessKey: process.env.MINIO_SECRET_KEY ?? 'neira_minio_secret_key',
+        accessKeyId: resolveRequiredSecret(['MINIO_ACCESS_KEY'], {
+          devFallback: 'neira_minio_access',
+          minLength: 8,
+          label: 'MINIO_ACCESS_KEY',
+        }),
+        secretAccessKey: resolveRequiredSecret(['MINIO_SECRET_KEY'], {
+          devFallback: 'neira_minio_secret_key',
+          minLength: 8,
+          label: 'MINIO_SECRET_KEY',
+        }),
       },
     });
     this.publicGatewayBaseUrl = (
       process.env.PUBLIC_GATEWAY_BASE_URL ?? 'http://localhost:8080'
     ).replace(/\/$/, '');
+  }
+
+  async checkHealth(): Promise<boolean> {
+    try {
+      await this.s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKETS.MEDIA }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   buildRawObjectKey(authorId: string, videoId: string, ext: string): string {

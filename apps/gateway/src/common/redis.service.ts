@@ -14,6 +14,25 @@ local ttl = redis.call('TTL', KEYS[1])
 return {current, ttl}
 `;
 
+const ATOMIC_REPLACE_DEVICE_TOKEN_LUA = `
+local oldRaw = redis.call('GET', KEYS[1])
+if oldRaw then
+  local oldJti = string.match(oldRaw, '"jti"%s*:%s*"([^"]+)"')
+  local oldExp = tonumber(string.match(oldRaw, '"expiresAt"%s*:%s*(%d+)'))
+  if oldJti then
+    local nowSec = tonumber(ARGV[3])
+    local maxTtl = tonumber(ARGV[4])
+    local rem = maxTtl
+    if oldExp then
+      rem = math.max(60, math.min(maxTtl, oldExp - nowSec + 30))
+    end
+    redis.call('SET', ARGV[5] .. oldJti, '1', 'EX', rem)
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
+return oldRaw
+`;
+
 const MAX_LOCAL_FALLBACK_KEYS = 10_000;
 const BASE_SUB_RECONNECT_MS = 2_000;
 const MAX_SUB_RECONNECT_MS = 30_000;
@@ -86,6 +105,30 @@ export class GatewayRedisService implements OnModuleDestroy {
   async ttl(key: string): Promise<number> {
     await this.ensureConnected();
     return this.client.ttl(key);
+  }
+
+  /**
+   * Atomically replaces a device's active token and marks any superseded JTI revoked (`GW-22`).
+   */
+  async atomicReplaceDeviceToken(params: {
+    activeKey: string;
+    revokedKeyPrefix: string;
+    newRecordJson: string;
+    newTtlSec: number;
+    nowSec: number;
+    maxRevokeTtlSec: number;
+  }): Promise<void> {
+    await this.ensureConnected();
+    await this.client.eval(
+      ATOMIC_REPLACE_DEVICE_TOKEN_LUA,
+      1,
+      params.activeKey,
+      params.newRecordJson,
+      String(Math.max(1, Math.floor(params.newTtlSec))),
+      String(Math.floor(params.nowSec)),
+      String(Math.max(60, Math.floor(params.maxRevokeTtlSec))),
+      params.revokedKeyPrefix,
+    );
   }
 
   /**

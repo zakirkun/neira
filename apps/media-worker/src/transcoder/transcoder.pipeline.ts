@@ -30,10 +30,9 @@ import {
   buildOriginalAudioArgs,
   buildPosterWebpArgs,
   buildThumbhashRgbaArgs,
+  computeThumbhashDimensions,
   computeWaveformPeaks,
   resolveMediaContentType,
-  THUMBHASH_FRAME_HEIGHT,
-  THUMBHASH_FRAME_WIDTH,
 } from './ffmpeg-command.builder';
 import { rgbaToThumbHashBase64 } from './thumbhash.util';
 
@@ -61,10 +60,13 @@ export function validateTranscodeJobPaths(
     throw new Error('INVALID_MEDIA: Scratch path escapes scratch root');
   }
 
+  const extMatch = rawObjectKey.match(/\.(mp4|mov|webm|mkv)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'mp4';
+
   return {
     jobDir,
     hlsDir: path.join(jobDir, 'hls'),
-    sourcePath: path.join(jobDir, 'source.mp4'),
+    sourcePath: path.join(jobDir, `source.${ext}`),
   };
 }
 
@@ -132,17 +134,22 @@ export class TranscoderPipeline {
       const posterPath = path.join(jobDir, 'poster.webp');
       const thumbhashRawPath = path.join(jobDir, 'thumbhash.rgba');
       const previewPath = path.join(jobDir, 'preview.webp');
+      const thDims = computeThumbhashDimensions(probed.width, probed.height);
 
-      await this.runFfmpeg(buildPosterWebpArgs(sourcePath, posterPath));
-      await this.runFfmpeg(buildThumbhashRgbaArgs(sourcePath, thumbhashRawPath));
+      await this.runFfmpeg(
+        buildPosterWebpArgs(sourcePath, posterPath, { durationMs: probed.durationMs }),
+      );
+      await this.runFfmpeg(
+        buildThumbhashRgbaArgs(sourcePath, thumbhashRawPath, {
+          width: thDims.width,
+          height: thDims.height,
+          durationMs: probed.durationMs,
+        }),
+      );
       await this.runFfmpeg(buildAnimatedPreviewArgs(sourcePath, previewPath));
 
       const rawRgba = await fs.readFile(thumbhashRawPath);
-      const thumbhash = rgbaToThumbHashBase64(
-        THUMBHASH_FRAME_WIDTH,
-        THUMBHASH_FRAME_HEIGHT,
-        new Uint8Array(rawRgba),
-      );
+      const thumbhash = rgbaToThumbHashBase64(thDims.width, thDims.height, new Uint8Array(rawRgba));
 
       let mp4FallbackUrl: string | undefined;
       if (job.generateDownloadMp4) {

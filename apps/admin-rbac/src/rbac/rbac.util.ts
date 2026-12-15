@@ -45,18 +45,37 @@ export function buildHierarchicalMenuTree(
     });
   }
 
+  const isAncestorCycle = (nodeId: string, candidateParentId: string): boolean => {
+    const seen = new Set<string>([nodeId]);
+    let cursor: string | null = candidateParentId;
+    while (cursor) {
+      if (seen.has(cursor)) return true;
+      seen.add(cursor);
+      cursor = nodeById.get(cursor)?.parentId ?? null;
+    }
+    return false;
+  };
+
   const roots: MenuNode[] = [];
   for (const node of nodeById.values()) {
-    if (node.parentId && node.parentId !== node.id && nodeById.has(node.parentId)) {
+    if (
+      node.parentId &&
+      node.parentId !== node.id &&
+      nodeById.has(node.parentId) &&
+      !isAncestorCycle(node.id, node.parentId)
+    ) {
       nodeById.get(node.parentId)!.children.push(node);
     } else {
       roots.push(node);
     }
   }
 
+  const visited = new Set<string>();
   const sortRecursive = (nodes: MenuNode[]): MenuNode[] => {
     nodes.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label));
     for (const n of nodes) {
+      if (visited.has(n.id)) continue;
+      visited.add(n.id);
       if (n.children.length > 0) sortRecursive(n.children);
     }
     return nodes;

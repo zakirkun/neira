@@ -38,6 +38,11 @@ apps/mobile/ios/.symlinks/
 apps/mobile/android/.gradle/
 apps/mobile/android/local.properties
 
-# Docker local volumes / scratch
+# Docker local volumes / scratch / backups / live WhatsApp Baileys keys
 infra/docker/volumes/
+backups/
+data/wa-sessions/
+apps/whatsapp-service/data/
+*.dump
+*.rdb
 *.tmp

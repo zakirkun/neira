@@ -130,6 +130,15 @@ async function main() {
   for (const bucket of ['neira-raw', 'neira-media', 'neira-assets']) {
     await s3.send(new HeadBucketCommand({ Bucket: bucket }));
     console.log(`  [OK] Bucket '${bucket}' exists`);
+
+    // Verify buckets remain strictly private (anonymous direct MinIO access MUST return 403)
+    const anonRes = await fetch(`${minioEndpoint}/${bucket}/`, { method: 'GET' });
+    if (anonRes.status !== 403) {
+      throw new Error(
+        `SECURITY VIOLATION: Bucket '${bucket}' allowed anonymous access (HTTP ${anonRes.status}, expected 403)`,
+      );
+    }
+    console.log(`  [OK] Bucket '${bucket}' denies anonymous direct MinIO access (HTTP 403)`);
   }
 
   const objectKey = `verify/${randomUUID()}.txt`;
@@ -155,7 +164,19 @@ async function main() {
   await s3.send(new DeleteObjectCommand({ Bucket: 'neira-raw', Key: objectKey }));
   console.log('  [OK] MinIO presigned PUT + GET + cleanup passed');
 
-  console.log('\nALL PHASE 0 INFRASTRUCTURE CHECKS PASSED!');
+  console.log('--- 5. Checking Nginx Reverse Proxy Edge Health ---');
+  const nginxUrl = `http://localhost:${process.env.NGINX_HTTP_PORT ?? 8080}`;
+  const healthRes = await fetch(`${nginxUrl}/health`);
+  if (!healthRes.ok) {
+    throw new Error(`Nginx /health check failed with HTTP ${healthRes.status}`);
+  }
+  const adminBlockRes = await fetch(`${nginxUrl}/api/v1/ADMIN/overview`);
+  if (adminBlockRes.status !== 403) {
+    throw new Error(`Expected Nginx to block /api/v1/ADMIN/* with 403, got ${adminBlockRes.status}`);
+  }
+  console.log('  [OK] Nginx /health is healthy and case-insensitive /api/v1/ADMIN/* is blocked (403)');
+
+  console.log('\nALL INFRASTRUCTURE CHECKS PASSED!');
 }
 
 main().catch((err) => {

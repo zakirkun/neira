@@ -53,6 +53,9 @@
     <div class="border-b border-border px-5 py-3">
       <h2 class="text-sm font-semibold text-foreground">Creator Accounts ({data.users.length})</h2>
     </div>
+    {#if data.users.length === 0}
+      <p class="px-5 py-8 text-center text-xs text-muted">No creator accounts match your search.</p>
+    {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-border bg-surface/50 text-[11px] text-muted uppercase">
@@ -88,10 +91,17 @@
                 </span>
               </td>
               <td class="px-4 py-2.5">
-                {#if data.canBan}
-                  <div class="flex flex-wrap gap-1.5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {#if data.canBan}
                     {#if u.status === 'ACTIVE'}
-                      <form method="POST" action="?/setStatus" use:enhance>
+                      <form
+                        method="POST"
+                        action="?/setStatus"
+                        use:enhance
+                        onsubmit={(e) => {
+                          if (!confirm(`Suspend @${u.username} and revoke active sessions?`)) e.preventDefault();
+                        }}
+                      >
                         <input type="hidden" name="userId" value={u.id} />
                         <input type="hidden" name="status" value="SUSPENDED" />
                         <button
@@ -101,7 +111,14 @@
                           Suspend
                         </button>
                       </form>
-                      <form method="POST" action="?/setStatus" use:enhance>
+                      <form
+                        method="POST"
+                        action="?/setStatus"
+                        use:enhance
+                        onsubmit={(e) => {
+                          if (!confirm(`Permanently ban @${u.username}?`)) e.preventDefault();
+                        }}
+                      >
                         <input type="hidden" name="userId" value={u.id} />
                         <input type="hidden" name="status" value="BANNED" />
                         <button
@@ -123,14 +140,45 @@
                         </button>
                       </form>
                     {/if}
-                  </div>
-                {/if}
+                  {/if}
+                  {#if data.canStrike}
+                    <details>
+                      <summary class="cursor-pointer list-none rounded border border-border bg-surface px-2 py-1 text-[11px] text-muted hover:text-foreground">
+                        + Strike
+                      </summary>
+                      <form method="POST" action="?/issueStrike" use:enhance class="mt-1.5 flex flex-wrap items-center gap-1">
+                        <input type="hidden" name="userId" value={u.id} />
+                        <input
+                          name="severityPoints"
+                          type="number"
+                          min="1"
+                          max="5"
+                          value="1"
+                          class="w-12 rounded border border-border bg-surface px-1.5 py-1 text-[11px] text-foreground"
+                        />
+                        <input
+                          name="reason"
+                          required
+                          placeholder="Reason..."
+                          class="w-36 rounded border border-border bg-surface px-2 py-1 text-[11px] text-foreground"
+                        />
+                        <button
+                          type="submit"
+                          class="rounded bg-rose-500/20 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                        >
+                          Issue
+                        </button>
+                      </form>
+                    </details>
+                  {/if}
+                </div>
               </td>
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
+    {/if}
   </section>
 
   <section class="rounded-xl border border-border bg-surface-elevated">

@@ -8,6 +8,7 @@
 
   let selectedIcon = $state('layout-dashboard');
   let SelectedPreviewIcon = $derived(getLucideIcon(selectedIcon));
+  let editingMenuId = $state<string | null>(null);
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6">
@@ -172,6 +173,12 @@
     <div class="border-b border-border px-5 py-3.5">
       <h2 class="text-sm font-semibold text-foreground">Navigation Nodes ({data.menus.length})</h2>
     </div>
+    {#if data.menus.length === 0}
+      <div class="p-10 text-center">
+        <p class="text-sm font-medium text-foreground">No dynamic menus configured</p>
+        <p class="mt-1 text-xs text-muted">Add a navigation node above to populate the sidebar.</p>
+      </div>
+    {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-border bg-surface/50 text-[11px] text-muted uppercase">
@@ -193,7 +200,12 @@
                 <div class="flex items-center gap-2">
                   <Icon class="h-4 w-4 text-primary" />
                   <div>
-                    <div class="font-medium text-foreground">{item.label}</div>
+                    <div class="font-medium text-foreground">
+                      {item.label}
+                      {#if !item.isVisible}
+                        <span class="ml-1 rounded bg-white/10 px-1 py-0.5 text-[9px] text-muted">Hidden</span>
+                      {/if}
+                    </div>
                     <div class="font-mono text-[10px] text-muted">{item.code}</div>
                   </div>
                 </div>
@@ -212,30 +224,21 @@
               <td class="px-4 py-2.5">
                 {#if data.canWrite}
                   <div class="flex items-center gap-2">
-                    <form method="POST" action="?/updateMenu" use:enhance class="flex items-center gap-1.5">
-                      <input type="hidden" name="menuId" value={item.id} />
-                      <input type="hidden" name="label" value={item.label} />
-                      <input type="hidden" name="routePath" value={item.routePath} />
-                      <input type="hidden" name="iconKey" value={item.iconKey} />
-                      <input type="hidden" name="sectionGroup" value={item.sectionGroup} />
-                      <input
-                        name="sortOrder"
-                        type="number"
-                        value={item.sortOrder}
-                        class="w-14 rounded border border-border bg-surface px-1.5 py-1 text-[11px]"
-                      />
-                      <label class="inline-flex items-center gap-1 text-[11px] text-muted">
-                        <input type="checkbox" name="isVisible" checked={item.isVisible} class="accent-primary" />
-                        <span>Vis</span>
-                      </label>
-                      <button
-                        type="submit"
-                        class="rounded bg-primary/15 px-2 py-1 text-[11px] font-semibold text-primary hover:bg-primary/25"
-                      >
-                        Save
-                      </button>
-                    </form>
-                    <form method="POST" action="?/deleteMenu" use:enhance>
+                    <button
+                      type="button"
+                      onclick={() => (editingMenuId = editingMenuId === item.id ? null : item.id)}
+                      class="rounded border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-primary"
+                    >
+                      {editingMenuId === item.id ? 'Close' : 'Edit'}
+                    </button>
+                    <form
+                      method="POST"
+                      action="?/deleteMenu"
+                      use:enhance
+                      onsubmit={(e) => {
+                        if (!confirm(`Delete dynamic menu "${item.label}" (${item.code})?`)) e.preventDefault();
+                      }}
+                    >
                       <input type="hidden" name="menuId" value={item.id} />
                       <button
                         type="submit"
@@ -249,9 +252,131 @@
                 {/if}
               </td>
             </tr>
+            {#if data.canWrite && editingMenuId === item.id}
+              <tr class="bg-surface/60">
+                <td colspan="6" class="px-5 py-4">
+                  <form
+                    method="POST"
+                    action="?/updateMenu"
+                    use:enhance={() => {
+                      return async ({ result, update }) => {
+                        if (result.type === 'success') editingMenuId = null;
+                        await update();
+                      };
+                    }}
+                    class="grid gap-3 md:grid-cols-4"
+                  >
+                    <input type="hidden" name="menuId" value={item.id} />
+                    <input type="hidden" name="editPermissions" value="1" />
+                    <div>
+                      <label for="edit-label-{item.id}" class="block text-[11px] text-muted">Label</label>
+                      <input
+                        id="edit-label-{item.id}"
+                        name="label"
+                        required
+                        value={item.label}
+                        class="mt-1 w-full rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label for="edit-route-{item.id}" class="block text-[11px] text-muted">Route Path</label>
+                      <input
+                        id="edit-route-{item.id}"
+                        name="routePath"
+                        required
+                        value={item.routePath}
+                        class="mt-1 w-full rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground"
+                      />
+                    </div>
+                    <div>
+                      <label for="edit-section-{item.id}" class="block text-[11px] text-muted">Section</label>
+                      <select
+                        id="edit-section-{item.id}"
+                        name="sectionGroup"
+                        class="mt-1 w-full rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                      >
+                        {#each ['OVERVIEW', 'TRUST_SAFETY', 'CONTENT', 'SYSTEM'] as grp (grp)}
+                          <option value={grp} selected={item.sectionGroup === grp}>{grp}</option>
+                        {/each}
+                      </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div>
+                        <label for="edit-icon-{item.id}" class="block text-[11px] text-muted">Icon</label>
+                        <select
+                          id="edit-icon-{item.id}"
+                          name="iconKey"
+                          class="mt-1 w-full rounded border border-border bg-surface px-2 py-1.5 text-xs text-foreground"
+                        >
+                          {#each ICON_KEYS as k (k)}
+                            <option value={k} selected={item.iconKey === k}>{k}</option>
+                          {/each}
+                        </select>
+                      </div>
+                      <div>
+                        <label for="edit-order-{item.id}" class="block text-[11px] text-muted">Sort Order</label>
+                        <input
+                          id="edit-order-{item.id}"
+                          name="sortOrder"
+                          type="number"
+                          min="0"
+                          max="9999"
+                          value={item.sortOrder}
+                          class="mt-1 w-full rounded border border-border bg-surface px-2 py-1.5 text-xs text-foreground"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label for="edit-parent-{item.id}" class="block text-[11px] text-muted">Parent Menu</label>
+                      <select
+                        id="edit-parent-{item.id}"
+                        name="parentId"
+                        class="mt-1 w-full rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                      >
+                        <option value="" selected={!item.parentId}>None (Top-level)</option>
+                        {#each data.menus.filter((m) => m.id !== item.id) as candidate (candidate.id)}
+                          <option value={candidate.id} selected={item.parentId === candidate.id}>
+                            {candidate.label} ({candidate.code})
+                          </option>
+                        {/each}
+                      </select>
+                    </div>
+                    <div class="md:col-span-2">
+                      <label for="edit-perms-{item.id}" class="block text-[11px] text-muted">Required Permissions</label>
+                      <select
+                        id="edit-perms-{item.id}"
+                        name="requiredPermissions"
+                        multiple
+                        size="3"
+                        class="mt-1 w-full rounded border border-border bg-surface px-2 py-1 font-mono text-[11px] text-foreground"
+                      >
+                        {#each data.permissions as perm (perm.id)}
+                          <option value={perm.code} selected={item.requiredPermissions.includes(perm.code)}>
+                            {perm.code}
+                          </option>
+                        {/each}
+                      </select>
+                    </div>
+                    <div class="flex flex-col justify-end gap-2">
+                      <label class="inline-flex items-center gap-1.5 text-xs text-foreground">
+                        <input type="checkbox" name="isVisible" checked={item.isVisible} class="accent-primary" />
+                        <span>Visible in Sidebar</span>
+                      </label>
+                      <button
+                        type="submit"
+                        class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90"
+                      >
+                        Save Menu Changes
+                      </button>
+                    </div>
+                  </form>
+                </td>
+              </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
     </div>
+    {/if}
   </section>
 </div>

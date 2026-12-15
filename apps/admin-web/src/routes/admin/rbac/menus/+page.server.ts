@@ -24,16 +24,20 @@ export const load: PageServerLoad = async ({ locals }) => {
   let serviceError: string | null = null;
 
   try {
-    [menus, permissions] = await Promise.all([
+    const [menusRes, permsRes] = await Promise.all([
       adminGatewayRequest<FlatMenuItemDto[]>('/rbac/menus', {
         adminToken: locals.adminToken,
         actorId: locals.access?.admin.id,
       }),
-      adminGatewayRequest<PermissionDto[]>('/rbac/permissions', {
-        adminToken: locals.adminToken,
-        actorId: locals.access?.admin.id,
-      }),
+      canWrite
+        ? adminGatewayRequest<PermissionDto[]>('/rbac/permissions', {
+            adminToken: locals.adminToken,
+            actorId: locals.access?.admin.id,
+          }).catch(() => [] as PermissionDto[])
+        : Promise.resolve([] as PermissionDto[]),
     ]);
+    menus = menusRes;
+    permissions = permsRes;
   } catch (err) {
     serviceError = err instanceof AdminGatewayError ? err.message : 'Unable to reach RBAC Menu API';
   }
@@ -93,8 +97,18 @@ export const actions: Actions = {
     const routePath = String(fd.get('routePath') ?? '').trim();
     const iconKey = String(fd.get('iconKey') ?? '').trim();
     const sectionGroup = String(fd.get('sectionGroup') ?? '').trim();
-    const sortOrder = Number(fd.get('sortOrder') ?? 100);
+    const parentIdRaw = fd.has('parentId') ? String(fd.get('parentId') ?? '').trim() : undefined;
+    const sortOrderRaw = String(fd.get('sortOrder') ?? '').trim();
+    const sortOrder = sortOrderRaw === '' ? NaN : Number(sortOrderRaw);
     const isVisible = fd.get('isVisible') === 'on';
+    const hasPermissionsEdit = fd.get('editPermissions') === '1';
+    const requiredPermissions = hasPermissionsEdit
+      ? fd.getAll('requiredPermissions').map(String).filter(Boolean)
+      : undefined;
+
+    if (!Number.isFinite(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
+      return fail(400, { error: 'Sort order must be an integer between 0 and 9999.' });
+    }
 
     try {
       const updated = await adminGatewayRequest<FlatMenuItemDto>(
@@ -104,12 +118,14 @@ export const actions: Actions = {
           adminToken: locals.adminToken,
           actorId: locals.access?.admin.id,
           body: {
+            ...(parentIdRaw !== undefined ? { parentId: parentIdRaw || null } : {}),
             label,
             routePath,
             iconKey,
             sectionGroup,
-            sortOrder: Number.isFinite(sortOrder) ? sortOrder : 100,
+            sortOrder: Math.trunc(sortOrder),
             isVisible,
+            ...(requiredPermissions !== undefined ? { requiredPermissions } : {}),
           },
         },
       );

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { and, desc, eq, ilike } from 'drizzle-orm';
+import { createServiceLogger } from '@neira/common';
 import type { AuditLogDto } from '@neira/contracts';
 import { adminDb } from '../db/client';
 import { adminUsers, auditLogs } from '../db/schema';
@@ -18,6 +19,8 @@ export interface RecordAuditInput {
 
 @Injectable()
 export class AuditService {
+  private readonly logger = createServiceLogger('admin-rbac-service');
+
   async record(input: RecordAuditInput): Promise<void> {
     try {
       await adminDb.insert(auditLogs).values({
@@ -30,8 +33,17 @@ export class AuditService {
         ipAddress: input.ipAddress ?? null,
         userAgent: input.userAgent?.slice(0, 500) ?? null,
       });
-    } catch {
-      // Never block an ops response on a non-fatal audit write failure during local dev
+    } catch (err) {
+      this.logger.error(
+        {
+          err,
+          action: input.action,
+          targetType: input.targetType,
+          targetId: input.targetId,
+          adminUserId: input.adminUserId,
+        },
+        'Failed to write immutable audit_logs entry',
+      );
     }
   }
 

@@ -18,21 +18,31 @@ export const load: PageServerLoad = async ({ locals }) => {
     locals.access?.admin.isSuperAdmin ?? false,
   );
 
+  const canReadPlaces = hasPermission(
+    granted,
+    PERMISSIONS.CURATION_PLACE_READ,
+    locals.access?.admin.isSuperAdmin ?? false,
+  );
+
   let collections: AdminCollectionRowDto[] = [];
   let places: AdminPlaceRowDto[] = [];
   let serviceError: string | null = null;
 
   try {
-    [collections, places] = await Promise.all([
+    const [collectionsRes, placesRes] = await Promise.all([
       adminGatewayRequest<AdminCollectionRowDto[]>('/content/collections', {
         adminToken: locals.adminToken,
         actorId: locals.access?.admin.id,
       }),
-      adminGatewayRequest<AdminPlaceRowDto[]>('/content/places', {
-        adminToken: locals.adminToken,
-        actorId: locals.access?.admin.id,
-      }),
+      canReadPlaces
+        ? adminGatewayRequest<AdminPlaceRowDto[]>('/content/places', {
+            adminToken: locals.adminToken,
+            actorId: locals.access?.admin.id,
+          }).catch(() => [] as AdminPlaceRowDto[])
+        : Promise.resolve([] as AdminPlaceRowDto[]),
     ]);
+    collections = collectionsRes;
+    places = placesRes;
   } catch (err) {
     serviceError = err instanceof AdminGatewayError ? err.message : 'Unable to load collections';
   }
@@ -40,11 +50,23 @@ export const load: PageServerLoad = async ({ locals }) => {
   return { collections, places, canWrite, serviceError };
 };
 
+function parseSortOrder(raw: FormDataEntryValue | null, fallback = 10): number | string {
+  const str = String(raw ?? '').trim();
+  if (!str) return fallback;
+  const num = Number(str);
+  if (!Number.isFinite(num) || num < 0 || num > 9999) {
+    return 'Sort order must be an integer between 0 and 9999.';
+  }
+  return Math.trunc(num);
+}
+
 export const actions: Actions = {
   createCollection: async ({ request, locals }) => {
     requirePermission(locals, PERMISSIONS.CURATION_COLLECTION_WRITE);
     const fd = await request.formData();
     const placeIdRaw = String(fd.get('placeId') ?? '').trim();
+    const sortOrder = parseSortOrder(fd.get('sortOrder'), 10);
+    if (typeof sortOrder === 'string') return fail(400, { error: sortOrder });
 
     try {
       const created = await adminGatewayRequest<AdminCollectionRowDto>('/content/collections', {
@@ -54,16 +76,51 @@ export const actions: Actions = {
         body: {
           title: String(fd.get('title') ?? '').trim(),
           subtitle: String(fd.get('subtitle') ?? '').trim() || undefined,
+          coverUrl: String(fd.get('coverUrl') ?? '').trim() || undefined,
           regionTag: String(fd.get('regionTag') ?? 'Banda Neira').trim(),
           placeId: placeIdRaw || null,
-          sortOrder: Number(fd.get('sortOrder') ?? 10),
+          sortOrder,
           isFeatured: fd.get('isFeatured') === 'on',
         },
       });
       return { success: true, message: `Story collection "${created.title}" created.` };
     } catch (err) {
-      return fail(502, {
+      return fail(err instanceof AdminGatewayError ? err.status : 502, {
         error: err instanceof AdminGatewayError ? err.message : 'Failed creating collection',
+      });
+    }
+  },
+
+  updateCollection: async ({ request, locals }) => {
+    requirePermission(locals, PERMISSIONS.CURATION_COLLECTION_WRITE);
+    const fd = await request.formData();
+    const collectionId = String(fd.get('collectionId') ?? '').trim();
+    const placeIdRaw = String(fd.get('placeId') ?? '').trim();
+    const sortOrder = parseSortOrder(fd.get('sortOrder'), 10);
+    if (typeof sortOrder === 'string') return fail(400, { error: sortOrder });
+
+    try {
+      const updated = await adminGatewayRequest<AdminCollectionRowDto>(
+        `/content/collections/${encodeURIComponent(collectionId)}`,
+        {
+          method: 'PATCH',
+          adminToken: locals.adminToken,
+          actorId: locals.access?.admin.id,
+          body: {
+            title: String(fd.get('title') ?? '').trim(),
+            subtitle: String(fd.get('subtitle') ?? '').trim() || undefined,
+            coverUrl: String(fd.get('coverUrl') ?? '').trim() || undefined,
+            regionTag: String(fd.get('regionTag') ?? 'Banda Neira').trim(),
+            placeId: placeIdRaw || null,
+            sortOrder,
+            isFeatured: fd.get('isFeatured') === 'on',
+          },
+        },
+      );
+      return { success: true, message: `Updated collection "${updated.title}".` };
+    } catch (err) {
+      return fail(err instanceof AdminGatewayError ? err.status : 502, {
+        error: err instanceof AdminGatewayError ? err.message : 'Failed updating collection',
       });
     }
   },

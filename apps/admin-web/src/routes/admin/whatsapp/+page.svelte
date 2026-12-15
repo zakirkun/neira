@@ -1,7 +1,6 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
   import { invalidateAll } from '$app/navigation';
-  import { onDestroy } from 'svelte';
   import type { WhatsAppSessionStatus } from '@neira/contracts';
   import {
     AlertTriangle,
@@ -31,22 +30,12 @@
     data.sessions.reduce((acc, s) => acc + s.messagesSentCount, 0),
   );
 
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-
   $effect(() => {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-    if (autoPoll && pendingQrCount > 0) {
-      pollTimer = setInterval(() => {
-        void invalidateAll();
-      }, 4000);
-    }
-  });
-
-  onDestroy(() => {
-    if (pollTimer) clearInterval(pollTimer);
+    if (!autoPoll || pendingQrCount === 0) return;
+    const timer = setInterval(() => {
+      void invalidateAll();
+    }, 4000);
+    return () => clearInterval(timer);
   });
 
   async function manualRefresh() {
@@ -225,7 +214,14 @@
                       </form>
                     {/if}
 
-                    <form method="POST" action="?/logout" use:enhance>
+                    <form
+                      method="POST"
+                      action="?/logout"
+                      use:enhance
+                      onsubmit={(e) => {
+                        if (!confirm(`Log out WhatsApp session "${session.label}" and wipe credentials?`)) e.preventDefault();
+                      }}
+                    >
                       <input type="hidden" name="sessionId" value={session.id} />
                       <button
                         type="submit"
@@ -237,7 +233,14 @@
                       </button>
                     </form>
 
-                    <form method="POST" action="?/deleteSession" use:enhance>
+                    <form
+                      method="POST"
+                      action="?/deleteSession"
+                      use:enhance
+                      onsubmit={(e) => {
+                        if (!confirm(`Permanently delete WhatsApp session "${session.label}" (${session.id})?`)) e.preventDefault();
+                      }}
+                    >
                       <input type="hidden" name="sessionId" value={session.id} />
                       <button
                         type="submit"
@@ -325,7 +328,8 @@
                 type="text"
                 required
                 placeholder="neira-otp-backup"
-                pattern="[a-zA-Z0-9_-]+"
+                pattern="[a-z0-9_-]+"
+                title="Lowercase letters, numbers, hyphens, and underscores only"
                 class="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted/60 focus:border-primary focus:outline-none"
               />
             </div>

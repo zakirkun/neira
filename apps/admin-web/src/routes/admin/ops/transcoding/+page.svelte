@@ -51,6 +51,12 @@
   {/if}
 
   <section class="rounded-xl border border-border bg-surface-elevated">
+    {#if data.jobs.length === 0}
+      <div class="p-10 text-center">
+        <p class="text-sm font-medium text-foreground">No transcode jobs found</p>
+        <p class="mt-1 text-xs text-muted">No {data.status.toLowerCase()} jobs match the current status filter.</p>
+      </div>
+    {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-border bg-surface/50 text-[11px] text-muted uppercase">
@@ -64,6 +70,7 @@
         </thead>
         <tbody class="divide-y divide-border/60">
           {#each data.jobs as job (job.id)}
+            {@const canRetryJob = job.status === 'FAILED' || job.status === 'QUEUED'}
             <tr>
               <td class="px-4 py-2.5">
                 <div class="font-mono text-foreground">{job.videoId}</div>
@@ -92,16 +99,29 @@
               </td>
               <td class="px-4 py-2.5">
                 {#if data.canRetry}
-                  <form method="POST" action="?/retry" use:enhance>
-                    <input type="hidden" name="videoId" value={job.videoId} />
-                    <button
-                      type="submit"
-                      class="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/25"
+                  {#if canRetryJob}
+                    <form
+                      method="POST"
+                      action="?/retry"
+                      use:enhance
+                      onsubmit={(e) => {
+                        if (!confirm(`Re-queue video ${job.videoId} for FFmpeg transcoding?`)) e.preventDefault();
+                      }}
                     >
-                      <RefreshCw class="h-3 w-3" />
-                      <span>Retry</span>
-                    </button>
-                  </form>
+                      <input type="hidden" name="videoId" value={job.videoId} />
+                      <button
+                        type="submit"
+                        class="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/15 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/25"
+                      >
+                        <RefreshCw class="h-3 w-3" />
+                        <span>Retry</span>
+                      </button>
+                    </form>
+                  {:else}
+                    <span class="text-[11px] text-muted/70">
+                      {job.status === 'COMPLETED' ? 'Done' : 'Running'}
+                    </span>
+                  {/if}
                 {/if}
               </td>
             </tr>
@@ -109,5 +129,6 @@
         </tbody>
       </table>
     </div>
+    {/if}
   </section>
 </div>

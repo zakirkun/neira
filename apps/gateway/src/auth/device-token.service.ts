@@ -39,6 +39,14 @@ export interface DeviceTokenStore {
   setNx(key: string, value: string, ttlSec: number): Promise<boolean>;
   del(key: string): Promise<void>;
   incrementRateLimit(key: string, windowSec: number): Promise<{ count: number; ttlSec: number }>;
+  atomicReplaceDeviceToken?(params: {
+    activeKey: string;
+    revokedKeyPrefix: string;
+    newRecordJson: string;
+    newTtlSec: number;
+    nowSec: number;
+    maxRevokeTtlSec: number;
+  }): Promise<void>;
 }
 
 interface ActiveDeviceTokenRecord {
@@ -105,6 +113,39 @@ export class InMemoryDeviceTokenStore implements DeviceTokenStore {
     current.count += 1;
     const ttlSec = Math.max(1, Math.ceil((current.expiresAtMs - now) / 1000));
     return { count: current.count, ttlSec };
+  }
+
+  async atomicReplaceDeviceToken(params: {
+    activeKey: string;
+    revokedKeyPrefix: string;
+    newRecordJson: string;
+    newTtlSec: number;
+    nowSec: number;
+    maxRevokeTtlSec: number;
+  }): Promise<void> {
+    this.pruneKey(params.activeKey);
+    const existingRaw = this.kv.get(params.activeKey)?.value ?? null;
+    if (existingRaw) {
+      try {
+        const existing = JSON.parse(existingRaw) as ActiveDeviceTokenRecord;
+        if (existing.jti) {
+          const remainingTtl = Math.max(
+            60,
+            Math.min(params.maxRevokeTtlSec, existing.expiresAt - params.nowSec + 30),
+          );
+          this.kv.set(`${params.revokedKeyPrefix}${existing.jti}`, {
+            value: '1',
+            expiresAtMs: this.now() + remainingTtl * 1000,
+          });
+        }
+      } catch {
+        // Ignore malformed legacy record
+      }
+    }
+    this.kv.set(params.activeKey, {
+      value: params.newRecordJson,
+      expiresAtMs: this.now() + params.newTtlSec * 1000,
+    });
   }
 }
 
@@ -313,25 +354,7 @@ export class DeviceTokenService {
     // Refresh/establish device public key pin (30 days sliding TTL)
     await this.store.set(this.pkPinKey(devHash), dto.devicePublicKey, DEVICE_PK_PIN_TTL_SEC);
 
-    // 6. Strictly enforce 1 Device = 1 Active Unique Token:
-    //    If this device already has an active token, revoke the old JTI immediately.
-    const existingRaw = await this.store.get(this.activeKey(devHash));
-    if (existingRaw) {
-      try {
-        const existing = JSON.parse(existingRaw) as ActiveDeviceTokenRecord;
-        if (existing.jti) {
-          const remainingTtl = Math.max(
-            60,
-            Math.min(DEFAULT_BOOT_TOKEN_TTL_SEC, existing.expiresAt - nowSec + 30),
-          );
-          await this.store.set(this.revokedJtiKey(existing.jti), '1', remainingTtl);
-        }
-      } catch {
-        // Malformed legacy entry will be cleanly overwritten below
-      }
-    }
-
-    // 7. Mint brand-new unique ngw_v2 token with per-device HKDF key and 192-bit random JTI
+    // 6. Mint brand-new unique ngw_v2 token with per-device HKDF key and 192-bit random JTI
     const signed = signClientBootToken(
       {
         deviceId: dto.deviceId,
@@ -357,11 +380,36 @@ export class DeviceTokenService {
       expiresAt: signed.payload.exp,
     };
 
-    await this.store.set(
-      this.activeKey(devHash),
-      JSON.stringify(activeRecord),
-      signed.expiresInSec,
-    );
+    const newRecordJson = JSON.stringify(activeRecord);
+
+    // 7. Strictly enforce 1 Device = 1 Active Unique Token atomically via Redis Lua (`GW-22`)
+    if (typeof this.store.atomicReplaceDeviceToken === 'function') {
+      await this.store.atomicReplaceDeviceToken({
+        activeKey: this.activeKey(devHash),
+        revokedKeyPrefix: 'gw:token:revoked:',
+        newRecordJson,
+        newTtlSec: signed.expiresInSec,
+        nowSec,
+        maxRevokeTtlSec: DEFAULT_BOOT_TOKEN_TTL_SEC,
+      });
+    } else {
+      const existingRaw = await this.store.get(this.activeKey(devHash));
+      if (existingRaw) {
+        try {
+          const existing = JSON.parse(existingRaw) as ActiveDeviceTokenRecord;
+          if (existing.jti) {
+            const remainingTtl = Math.max(
+              60,
+              Math.min(DEFAULT_BOOT_TOKEN_TTL_SEC, existing.expiresAt - nowSec + 30),
+            );
+            await this.store.set(this.revokedJtiKey(existing.jti), '1', remainingTtl);
+          }
+        } catch {
+          // Malformed legacy entry will be cleanly overwritten below
+        }
+      }
+      await this.store.set(this.activeKey(devHash), newRecordJson, signed.expiresInSec);
+    }
 
     return {
       clientToken: signed.token,

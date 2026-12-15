@@ -1,9 +1,12 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
   import { CheckCircle2, Clapperboard } from '@lucide/svelte';
+  import HlsVideoPlayer from '$lib/components/HlsVideoPlayer.svelte';
   import type { ActionData, PageData } from './$types';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
+
+  let previewVideoId = $state<string | null>(null);
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6">
@@ -16,13 +19,24 @@
       <h1 class="text-2xl font-bold tracking-tight text-foreground">Videos & Sounds Manager</h1>
     </div>
 
-    <form method="GET" class="flex items-center gap-2">
+    <form method="GET" class="flex flex-wrap items-center gap-2">
       <input
         name="q"
         value={data.q}
         placeholder="Search video caption or sound..."
-        class="w-64 rounded-lg border border-border bg-surface-elevated px-3 py-1.5 text-xs text-foreground"
+        class="w-60 rounded-lg border border-border bg-surface-elevated px-3 py-1.5 text-xs text-foreground"
       />
+      <select
+        name="status"
+        value={data.status}
+        class="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-foreground"
+      >
+        <option value="ALL">All Statuses</option>
+        <option value="PUBLISHED">PUBLISHED</option>
+        <option value="PROCESSING">PROCESSING</option>
+        <option value="SHADOW_RESTRICTED">SHADOW_RESTRICTED</option>
+        <option value="REMOVED">REMOVED</option>
+      </select>
       <button
         type="submit"
         class="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground"
@@ -53,6 +67,9 @@
     <div class="border-b border-border px-5 py-3">
       <h2 class="text-sm font-semibold text-foreground">Published & Moderated Videos ({data.videos.length})</h2>
     </div>
+    {#if data.videos.length === 0}
+      <p class="px-5 py-8 text-center text-xs text-muted">No videos match the current search and status filter.</p>
+    {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-border bg-surface/50 text-[11px] text-muted uppercase">
@@ -78,6 +95,15 @@
               </td>
               <td class="px-4 py-2.5">
                 <div class="flex flex-wrap gap-1.5">
+                  {#if video.hlsMasterUrl}
+                    <button
+                      type="button"
+                      onclick={() => (previewVideoId = previewVideoId === video.id ? null : video.id)}
+                      class="rounded border border-primary/40 bg-primary/10 px-2 py-1 text-[11px] text-primary"
+                    >
+                      {previewVideoId === video.id ? 'Hide' : 'Preview'}
+                    </button>
+                  {/if}
                   {#if data.canShadow}
                     <form method="POST" action="?/moderateVideo" use:enhance>
                       <input type="hidden" name="videoId" value={video.id} />
@@ -91,7 +117,14 @@
                     </form>
                   {/if}
                   {#if data.canRemove}
-                    <form method="POST" action="?/moderateVideo" use:enhance>
+                    <form
+                      method="POST"
+                      action="?/moderateVideo"
+                      use:enhance
+                      onsubmit={(e) => {
+                        if (!confirm(`Remove video ${video.id.slice(0, 8)} by @${video.authorUsername}?`)) e.preventDefault();
+                      }}
+                    >
                       <input type="hidden" name="videoId" value={video.id} />
                       <input type="hidden" name="action" value="REMOVE" />
                       <button
@@ -102,7 +135,7 @@
                       </button>
                     </form>
                   {/if}
-                  {#if data.canShadow && video.status !== 'PUBLISHED'}
+                  {#if data.canRemove && video.status !== 'PUBLISHED'}
                     <form method="POST" action="?/moderateVideo" use:enhance>
                       <input type="hidden" name="videoId" value={video.id} />
                       <input type="hidden" name="action" value="RESTORE" />
@@ -117,16 +150,33 @@
                 </div>
               </td>
             </tr>
+            {#if previewVideoId === video.id && video.hlsMasterUrl}
+              <tr class="bg-surface/60">
+                <td colspan="4" class="px-4 py-3">
+                  <div class="max-w-xs">
+                    <HlsVideoPlayer
+                      src={video.hlsMasterUrl}
+                      poster={video.posterUrl}
+                      className="aspect-[9/16] max-h-64 w-full rounded bg-black object-contain"
+                    />
+                  </div>
+                </td>
+              </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
     </div>
+    {/if}
   </section>
 
   <section class="rounded-xl border border-border bg-surface-elevated">
     <div class="border-b border-border px-5 py-3">
       <h2 class="text-sm font-semibold text-foreground">Sounds Library & Copyright Mute ({data.sounds.length})</h2>
     </div>
+    {#if data.sounds.length === 0}
+      <p class="px-5 py-8 text-center text-xs text-muted">No sounds found in the audio catalog.</p>
+    {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs">
         <thead class="border-b border-border bg-surface/50 text-[11px] text-muted uppercase">
@@ -173,5 +223,6 @@
         </tbody>
       </table>
     </div>
+    {/if}
   </section>
 </div>

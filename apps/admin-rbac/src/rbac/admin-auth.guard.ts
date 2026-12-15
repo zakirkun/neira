@@ -18,10 +18,13 @@ import { AdminAuthService } from './admin-auth.service';
 
 export const ADMIN_PUBLIC_KEY = 'neira:adminPublic';
 export const ADMIN_REQUIRED_PERMISSION_KEY = 'neira:adminRequiredPermission';
+export const ADMIN_REQUIRED_ANY_PERMISSION_KEY = 'neira:adminRequiredAnyPermission';
 
 export const PublicAdmin = () => SetMetadata(ADMIN_PUBLIC_KEY, true);
 export const RequireAdminPermission = (permission: PermissionCode) =>
   SetMetadata(ADMIN_REQUIRED_PERMISSION_KEY, permission);
+export const RequireAnyAdminPermission = (...permissions: PermissionCode[]) =>
+  SetMetadata(ADMIN_REQUIRED_ANY_PERMISSION_KEY, permissions);
 
 export interface AdminAuthenticatedRequest extends RequestWithCorrelation {
   adminAccess?: AdminAccessContext;
@@ -98,6 +101,24 @@ export class AdminRbacGuard implements CanActivate {
         throw new ForbiddenException({
           code: 'ADMIN_PERMISSION_DENIED',
           message: `Missing required permission "${requiredPermission}"`,
+        });
+      }
+    }
+
+    const requiredAny = this.reflector.getAllAndOverride<PermissionCode[] | undefined>(
+      ADMIN_REQUIRED_ANY_PERMISSION_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
+    if (requiredAny && requiredAny.length > 0) {
+      const granted = new Set<string>(access.permissions);
+      const allowed = requiredAny.some((perm) =>
+        hasPermission(granted, perm, access.admin.isSuperAdmin),
+      );
+      if (!allowed) {
+        throw new ForbiddenException({
+          code: 'ADMIN_PERMISSION_DENIED',
+          message: `Missing one of required permissions: ${requiredAny.join(', ')}`,
         });
       }
     }

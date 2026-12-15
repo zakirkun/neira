@@ -29,11 +29,12 @@ export default function () {
   };
 
   const initRes = http.post(
-    `${BASE_URL}/api/v1/videos/upload/init`,
+    `${BASE_URL}/api/v1/videos/upload-init`,
     JSON.stringify({
-      fileName: `k6_clip_${__VU}_${__ITER}.mp4`,
+      caption: `k6 clip vu=${__VU} iter=${__ITER}`,
+      fileExtension: 'mp4',
       contentType: 'video/mp4',
-      sizeBytes: SYNTHETIC_MP4.byteLength,
+      fileSizeBytes: SYNTHETIC_MP4.byteLength,
     }),
     { headers, tags: { endpoint: 'upload_init' } },
   );

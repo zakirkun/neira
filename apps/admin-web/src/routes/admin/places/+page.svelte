@@ -4,6 +4,9 @@
   import type { ActionData, PageData } from './$types';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
+
+  const CATEGORIES = ['HERITAGE', 'ISLAND', 'NATURE', 'CULINARY', 'CITY', 'OTHER'] as const;
+  let editingPlaceId = $state<string | null>(null);
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6">
@@ -58,17 +61,17 @@
           name="category"
           class="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground"
         >
-          <option value="LANDMARK">LANDMARK</option>
-          <option value="ISLAND">ISLAND</option>
-          <option value="BEACH">BEACH</option>
-          <option value="VOLCANO">VOLCANO</option>
-          <option value="CULINARY">CULINARY</option>
+          {#each CATEGORIES as cat (cat)}
+            <option value={cat}>{cat}</option>
+          {/each}
         </select>
         <div class="flex gap-2">
           <input
             name="latitude"
             type="number"
             step="any"
+            min="-90"
+            max="90"
             required
             placeholder="-4.525"
             class="w-1/2 rounded-lg border border-border bg-surface px-2.5 py-2 font-mono text-xs text-foreground"
@@ -77,6 +80,8 @@
             name="longitude"
             type="number"
             step="any"
+            min="-180"
+            max="180"
             required
             placeholder="129.901"
             class="w-1/2 rounded-lg border border-border bg-surface px-2.5 py-2 font-mono text-xs text-foreground"
@@ -87,7 +92,13 @@
           placeholder="Historic 17th-century hilltop fort overlooking Gunung Api Banda..."
           class="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground md:col-span-2"
         />
-        <div class="flex items-center gap-4 text-xs">
+        <input
+          name="coverUrl"
+          type="url"
+          placeholder="Cover image URL (optional)"
+          class="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground md:col-span-2"
+        />
+        <div class="flex items-center gap-4 text-xs md:col-span-3">
           <label class="inline-flex items-center gap-1.5">
             <input type="checkbox" name="isVerified" checked class="accent-primary" />
             <span>Verified</span>
@@ -107,6 +118,12 @@
     </section>
   {/if}
 
+  {#if data.places.length === 0}
+    <div class="rounded-xl border border-dashed border-border bg-surface-elevated/60 p-10 text-center">
+      <p class="text-sm font-medium text-foreground">No curated places yet</p>
+      <p class="mt-1 text-xs text-muted">Add a verified Banda Neira landmark above to populate the mobile Places tab.</p>
+    </div>
+  {:else}
   <section class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
     {#each data.places as place (place.id)}
       <article class="rounded-xl border border-border bg-surface-elevated p-4 space-y-2.5">
@@ -129,25 +146,133 @@
         {/if}
         {#if data.canWrite}
           <div class="flex items-center justify-between border-t border-border pt-2.5">
-            <form method="POST" action="?/toggleFeatured" use:enhance>
-              <input type="hidden" name="placeId" value={place.id} />
-              <input type="hidden" name="isFeatured" value={String(!place.isFeatured)} />
+            <div class="flex items-center gap-1.5">
+              <form method="POST" action="?/toggleFeatured" use:enhance>
+                <input type="hidden" name="placeId" value={place.id} />
+                <input type="hidden" name="isFeatured" value={String(!place.isFeatured)} />
+                <button
+                  type="submit"
+                  class="rounded border border-border bg-surface px-2.5 py-1 text-[11px] text-foreground hover:border-primary"
+                >
+                  {place.isFeatured ? 'Unfeature' : 'Mark Featured'}
+                </button>
+              </form>
               <button
-                type="submit"
-                class="rounded border border-border bg-surface px-2.5 py-1 text-[11px] text-foreground hover:border-primary"
+                type="button"
+                onclick={() => (editingPlaceId = editingPlaceId === place.id ? null : place.id)}
+                class="rounded border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:border-primary hover:text-foreground"
               >
-                {place.isFeatured ? 'Unfeature' : 'Mark Featured'}
+                {editingPlaceId === place.id ? 'Close' : 'Edit'}
               </button>
-            </form>
-            <form method="POST" action="?/deletePlace" use:enhance>
+            </div>
+            <form
+              method="POST"
+              action="?/deletePlace"
+              use:enhance
+              onsubmit={(e) => {
+                if (!confirm(`Delete place "${place.name}"?`)) e.preventDefault();
+              }}
+            >
               <input type="hidden" name="placeId" value={place.id} />
               <button type="submit" class="p-1 text-muted hover:text-rose-400" title="Delete place">
                 <Trash2 class="h-3.5 w-3.5" />
               </button>
             </form>
           </div>
+
+          {#if editingPlaceId === place.id}
+            <form
+              method="POST"
+              action="?/updatePlace"
+              use:enhance={() => {
+                return async ({ result, update }) => {
+                  if (result.type === 'success') editingPlaceId = null;
+                  await update();
+                };
+              }}
+              class="space-y-2 border-t border-border pt-3"
+            >
+              <input type="hidden" name="placeId" value={place.id} />
+              <input
+                name="name"
+                required
+                value={place.name}
+                class="w-full rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+              />
+              <div class="grid grid-cols-2 gap-2">
+                <input
+                  name="region"
+                  required
+                  value={place.region}
+                  class="rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+                />
+                <select
+                  name="category"
+                  class="rounded border border-border bg-surface px-2 py-1.5 text-xs text-foreground"
+                >
+                  {#each CATEGORIES as cat (cat)}
+                    <option value={cat} selected={place.category === cat}>{cat}</option>
+                  {/each}
+                </select>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <input
+                  name="latitude"
+                  type="number"
+                  step="any"
+                  min="-90"
+                  max="90"
+                  required
+                  value={place.latitude}
+                  class="rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground"
+                />
+                <input
+                  name="longitude"
+                  type="number"
+                  step="any"
+                  min="-180"
+                  max="180"
+                  required
+                  value={place.longitude}
+                  class="rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground"
+                />
+              </div>
+              <input
+                name="description"
+                value={place.description ?? ''}
+                placeholder="Description"
+                class="w-full rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+              />
+              <input
+                name="coverUrl"
+                type="url"
+                value={place.coverUrl ?? ''}
+                placeholder="Cover URL (optional)"
+                class="w-full rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground"
+              />
+              <div class="flex items-center justify-between pt-1">
+                <div class="flex items-center gap-3 text-[11px]">
+                  <label class="inline-flex items-center gap-1">
+                    <input type="checkbox" name="isVerified" checked={place.isVerified} class="accent-primary" />
+                    <span>Verified</span>
+                  </label>
+                  <label class="inline-flex items-center gap-1">
+                    <input type="checkbox" name="isFeatured" checked={place.isFeatured} class="accent-primary" />
+                    <span>Featured</span>
+                  </label>
+                </div>
+                <button
+                  type="submit"
+                  class="rounded bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+          {/if}
         {/if}
       </article>
     {/each}
   </section>
+  {/if}
 </div>

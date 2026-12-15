@@ -5,12 +5,21 @@ import {
   createServiceLogger,
   GlobalExceptionFilter,
   loadRootEnv,
+  resolveInternalServiceKey,
+  resolveRequiredSecret,
 } from '@neira/common';
 import { AppModule } from './app.module';
 
 loadRootEnv();
 
 async function bootstrap() {
+  if (process.env.NODE_ENV === 'production') {
+    resolveRequiredSecret(['ADMIN_DATABASE_URL'], { minLength: 16, label: 'ADMIN_DATABASE_URL' });
+    resolveRequiredSecret(['ADMIN_JWT_SECRET'], { label: 'ADMIN_JWT_SECRET' });
+    resolveRequiredSecret(['RABBITMQ_URL'], { minLength: 12, label: 'RABBITMQ_URL' });
+    resolveInternalServiceKey();
+  }
+
   const logger = createServiceLogger('admin-rbac-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
 

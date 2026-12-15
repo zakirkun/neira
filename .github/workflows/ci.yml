@@ -6,16 +6,18 @@ on:
   pull_request:
     branches: [main, develop]
 
+permissions:
+  contents: read
+
 jobs:
   backend-and-web:
-    name: Monorepo Typecheck, Build & Unit Tests
+    name: Monorepo Lint, Build & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # Uses pinned packageManager from root package.json (pnpm@10.10.0)
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
       - uses: actions/setup-node@v4
         with:
@@ -28,22 +30,27 @@ jobs:
       - name: Build shared contracts and common packages
         run: pnpm --filter @neira/contracts --filter @neira/common build
 
-      - name: Typecheck all TypeScript apps and packages
-        run: pnpm typecheck
+      - name: Lint and typecheck all TypeScript apps and SvelteKit admin dashboard
+        run: pnpm lint
 
       - name: Build all services and SvelteKit admin dashboard
         run: pnpm build
 
-      - name: Run unit tests
+      - name: Run unit tests (Node test runner + Admin Web Vitest)
         run: pnpm test
 
+      - name: Audit production dependencies (advisory)
+        run: pnpm audit --prod --audit-level=high || true
+
   docker-compose-validate:
-    name: Validate Docker Compose Stack
+    name: Validate Docker Compose Stacks & Nginx Config
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate docker-compose.yml syntax
+      - name: Validate core + apps Docker Compose profile
         run: docker compose -f infra/docker/docker-compose.yml --profile apps config -q
+      - name: Validate monitoring Docker Compose profile
+        run: docker compose -f infra/docker/docker-compose.yml --profile monitoring config -q
 
   flutter-mobile:
     name: Flutter Analyze & Test

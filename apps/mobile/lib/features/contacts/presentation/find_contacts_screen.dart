@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/assets/neira_assets.dart';
 import '../../../core/theme/neira_theme.dart';
@@ -31,8 +32,19 @@ class _ContactDiscoveryPanelState extends ConsumerState<ContactDiscoveryPanel> {
   bool _permanentlyDenied = false;
   int _scannedCount = 0;
   String? _errorMessage;
+  String _countryCode = '62';
   List<MatchedContactUser> _matches = const [];
   final Set<String> _pendingFollowIds = {};
+
+  static const _countryCodes = <(String code, String label)>[
+    ('62', '+62 (ID)'),
+    ('60', '+60 (MY)'),
+    ('65', '+65 (SG)'),
+    ('1', '+1 (US/CA)'),
+    ('44', '+44 (UK)'),
+    ('61', '+61 (AU)'),
+    ('81', '+81 (JP)'),
+  ];
 
   Future<void> _importContacts() async {
     setState(() {
@@ -45,7 +57,7 @@ class _ContactDiscoveryPanelState extends ConsumerState<ContactDiscoveryPanel> {
     try {
       final result = await ref
           .read(contactsRepositoryProvider)
-          .discoverFromDeviceContacts();
+          .discoverFromDeviceContacts(defaultCountryCode: _countryCode);
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -149,7 +161,35 @@ class _ContactDiscoveryPanelState extends ConsumerState<ContactDiscoveryPanel> {
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Text(
+                    'Default region:',
+                    style: TextStyle(fontSize: 12, color: NeiraTheme.mutedSlate),
+                  ),
+                  const SizedBox(width: 10),
+                  DropdownButton<String>(
+                    value: _countryCode,
+                    isDense: true,
+                    dropdownColor: NeiraTheme.surfaceElevated,
+                    items: _countryCodes
+                        .map(
+                          (c) => DropdownMenuItem<String>(
+                            value: c.$1,
+                            child: Text(c.$2, style: const TextStyle(fontSize: 13)),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: _loading
+                        ? null
+                        : (val) {
+                            if (val != null) setState(() => _countryCode = val);
+                          },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: _loading ? null : _importContacts,
                 icon: _loading
@@ -230,6 +270,9 @@ class _ContactDiscoveryPanelState extends ConsumerState<ContactDiscoveryPanel> {
               color: NeiraTheme.surfaceElevated,
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
+                onTap: () => context.push(
+                  '/@${Uri.encodeComponent(user.username)}',
+                ),
                 leading: CircleAvatar(
                   backgroundColor: NeiraTheme.oceanTeal.withValues(alpha: 0.2),
                   backgroundImage:

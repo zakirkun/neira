@@ -102,10 +102,12 @@ class ContactsRepository {
       );
     }
 
+    const maxTotalHashes = 2500;
+    const batchSize = 500;
     final hashToContactName = <String, String>{};
     for (final contact in access.contacts) {
       for (final rawPhone in contact.phoneNumbers) {
-        if (hashToContactName.length >= 500) break;
+        if (hashToContactName.length >= maxTotalHashes) break;
         try {
           final hash = hashPhoneForContactMatch(
             rawPhone,
@@ -116,30 +118,41 @@ class ContactsRepository {
           // Skip short codes / non-E.164 service numbers
         }
       }
-      if (hashToContactName.length >= 500) break;
+      if (hashToContactName.length >= maxTotalHashes) break;
     }
 
     if (hashToContactName.isEmpty) {
       return const ContactDiscoveryResult(scannedCount: 0, matches: []);
     }
 
-    final res = await dio.post<Map<String, dynamic>>(
-      '/contacts/match',
-      data: {'phoneHashes': hashToContactName.keys.toList(growable: false)},
-    );
+    final allHashes = hashToContactName.keys.toList(growable: false);
+    final matchesById = <String, MatchedContactUser>{};
 
-    final rawList = (res.data?['data'] as List<dynamic>? ?? const []);
-    final matches = rawList.whereType<Map<String, dynamic>>().map((json) {
-      final hash = json['phoneHash'] as String? ?? '';
-      return MatchedContactUser.fromJson(
-        json,
-        contactName: hashToContactName[hash],
+    for (var start = 0; start < allHashes.length; start += batchSize) {
+      final end = (start + batchSize > allHashes.length)
+          ? allHashes.length
+          : start + batchSize;
+      final chunk = allHashes.sublist(start, end);
+
+      final res = await dio.post<Map<String, dynamic>>(
+        '/contacts/match',
+        data: {'phoneHashes': chunk},
       );
-    }).toList(growable: false);
+
+      final rawList = (res.data?['data'] as List<dynamic>? ?? const []);
+      for (final json in rawList.whereType<Map<String, dynamic>>()) {
+        final hash = json['phoneHash'] as String? ?? '';
+        final user = MatchedContactUser.fromJson(
+          json,
+          contactName: hashToContactName[hash],
+        );
+        matchesById.putIfAbsent(user.id, () => user);
+      }
+    }
 
     return ContactDiscoveryResult(
       scannedCount: hashToContactName.length,
-      matches: matches,
+      matches: matchesById.values.toList(growable: false),
     );
   }
 

@@ -49,6 +49,8 @@ const updateRolePermissionsSchema = z.object({
   permissionCodes: z.array(z.enum(validPermissionValues)),
 });
 
+const SAFE_ROUTE_PATH_REGEX = /^\/(?!\/)/;
+
 const createMenuSchema = z.object({
   parentId: z.string().uuid().nullable().optional(),
   code: z
@@ -58,7 +60,12 @@ const createMenuSchema = z.object({
     .max(64)
     .regex(/^[a-z0-9_]+$/, 'Menu code must be lowercase letters, numbers, or underscores'),
   label: z.string().trim().min(2).max(80),
-  routePath: z.string().trim().min(1).max(200).startsWith('/'),
+  routePath: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(SAFE_ROUTE_PATH_REGEX, 'routePath must be a single-slash internal path'),
   iconKey: z.string().trim().min(1).max(64),
   sectionGroup: z.enum(['OVERVIEW', 'TRUST_SAFETY', 'CONTENT', 'SYSTEM']).default('SYSTEM'),
   sortOrder: z.coerce.number().int().min(0).max(9999).default(100),
@@ -69,7 +76,13 @@ const createMenuSchema = z.object({
 const updateMenuSchema = z.object({
   parentId: z.string().uuid().nullable().optional(),
   label: z.string().trim().min(2).max(80).optional(),
-  routePath: z.string().trim().min(1).max(200).startsWith('/').optional(),
+  routePath: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(SAFE_ROUTE_PATH_REGEX, 'routePath must be a single-slash internal path')
+    .optional(),
   iconKey: z.string().trim().min(1).max(64).optional(),
   sectionGroup: z.enum(['OVERVIEW', 'TRUST_SAFETY', 'CONTENT', 'SYSTEM']).optional(),
   sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
@@ -422,6 +435,32 @@ export class RbacService {
         code: 'INVALID_MENU_PARENT',
         message: 'A menu cannot be its own parent',
       });
+    }
+
+    // Traverse ancestor chain to prevent multi-hop cycles (e.g., A -> B -> A)
+    if (dto.parentId) {
+      const allMenuParents = await adminDb
+        .select({ id: menus.id, parentId: menus.parentId })
+        .from(menus);
+      const parentById = new Map(allMenuParents.map((m) => [m.id, m.parentId]));
+      if (!parentById.has(dto.parentId)) {
+        throw new BadRequestException({
+          code: 'INVALID_MENU_PARENT',
+          message: 'Selected parent menu does not exist',
+        });
+      }
+      const seen = new Set<string>([menuId]);
+      let cursor: string | null = dto.parentId;
+      while (cursor) {
+        if (seen.has(cursor)) {
+          throw new BadRequestException({
+            code: 'INVALID_MENU_PARENT',
+            message: 'Circular menu hierarchy is not allowed',
+          });
+        }
+        seen.add(cursor);
+        cursor = parentById.get(cursor) ?? null;
+      }
     }
 
     const permRows =

@@ -80,6 +80,8 @@ export const actions: Actions = {
     requirePermission(locals, PERMISSIONS.RBAC_ROLE_WRITE);
     const fd = await request.formData();
     const roleId = String(fd.get('roleId') ?? '').trim();
+    const name = String(fd.get('name') ?? '').trim();
+    const descriptionRaw = fd.has('description') ? String(fd.get('description') ?? '').trim() : undefined;
     const permissionCodes = fd.getAll('permissionCodes').map(String);
 
     try {
@@ -89,7 +91,11 @@ export const actions: Actions = {
           method: 'PUT',
           adminToken: locals.adminToken,
           actorId: locals.access?.admin.id,
-          body: { permissionCodes },
+          body: {
+            ...(name ? { name } : {}),
+            ...(descriptionRaw !== undefined ? { description: descriptionRaw || null } : {}),
+            permissionCodes,
+          },
         },
       );
       return {
@@ -161,6 +167,44 @@ export const actions: Actions = {
       };
     } catch (err) {
       return handleError(err, 'Failed to assign staff roles');
+    }
+  },
+
+  updateStaff: async ({ request, locals }) => {
+    requirePermission(locals, PERMISSIONS.RBAC_ROLE_WRITE);
+    const fd = await request.formData();
+    const staffId = String(fd.get('staffId') ?? '').trim();
+    const isActiveRaw = fd.get('isActive');
+    const newPassword = String(fd.get('newPassword') ?? '').trim();
+    const fullName = String(fd.get('fullName') ?? '').trim();
+
+    const body: Record<string, unknown> = {};
+    if (isActiveRaw !== null) body.isActive = isActiveRaw === 'true';
+    if (newPassword) body.newPassword = newPassword;
+    if (fullName) body.fullName = fullName;
+
+    if (Object.keys(body).length === 0) {
+      return fail(400, { error: 'No staff update fields provided.' });
+    }
+
+    try {
+      const updated = await adminGatewayRequest<AdminStaffSummaryDto>(
+        `/staff/${encodeURIComponent(staffId)}`,
+        {
+          method: 'PATCH',
+          adminToken: locals.adminToken,
+          actorId: locals.access?.admin.id,
+          body,
+        },
+      );
+      return {
+        success: true,
+        message: newPassword
+          ? `Password reset for staff account ${updated.email}.`
+          : `Staff account ${updated.email} is now ${updated.isActive ? 'active' : 'deactivated'}.`,
+      };
+    } catch (err) {
+      return handleError(err, 'Failed to update staff account');
     }
   },
 };

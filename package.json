@@ -2,6 +2,7 @@
   "name": "neira-monorepo",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.10.0",
   "description": "Neira short-form video social platform monorepo",
   "scripts": {
     "build": "pnpm -r --filter ./packages/* --filter ./apps/* build",
