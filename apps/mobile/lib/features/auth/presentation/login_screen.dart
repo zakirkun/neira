@@ -116,9 +116,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _signInWithPasskey() async {
     setState(() => _localError = null);
+    final rawIdentifier = _identifierController.text.trim();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirm Passkey Sign-In'),
+        content: Text(
+          rawIdentifier.length >= 3
+              ? 'Approve signing in to Neira as "$rawIdentifier" using the Passkey stored on this device?'
+              : 'Approve signing in to Neira using the Passkey stored on this device?',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.fingerprint_rounded, size: 18),
+            label: const Text('Approve'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     final ok = await ref
         .read(authControllerProvider.notifier)
-        .signInWithPasskey(identifier: _identifierController.text.trim());
+        .signInWithPasskey(
+          identifier: rawIdentifier.length >= 3 ? rawIdentifier : null,
+        );
     if (!mounted) return;
     if (ok) context.go('/feed');
   }
@@ -128,6 +156,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final outcome =
         await ref.read(authControllerProvider.notifier).signInWithGoogle();
     if (!mounted || outcome == null || outcome.cancelled) return;
+    if (outcome.requiresTwoFactor && outcome.twoFactorChallenge != null) {
+      await _promptTwoFactorDialog(outcome.twoFactorChallenge!);
+      return;
+    }
     if (!outcome.requiresOnboarding && outcome.user != null) {
       context.go('/feed');
       return;

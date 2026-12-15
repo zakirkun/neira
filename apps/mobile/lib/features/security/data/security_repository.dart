@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/device_identity_service.dart';
 import '../../../core/network/dio_client.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../auth/domain/auth_models.dart';
@@ -12,11 +13,13 @@ class SecurityRepository {
     required this.dio,
     required this.authRepository,
     required this.passkeyCrypto,
+    this.deviceIdentity,
   });
 
   final Dio dio;
   final AuthRepository authRepository;
   final PasskeyCryptoService passkeyCrypto;
+  final DeviceIdentityService? deviceIdentity;
 
   Future<SecurityStatus> getStatus() async {
     try {
@@ -65,6 +68,8 @@ class SecurityRepository {
     }
   }
 
+  /// Registers a device-bound Ed25519 Passkey and commits the local private key ONLY
+  /// after `/auth/passkeys/register/verify` succeeds on the server.
   Future<PasskeySummary> registerPasskey({
     String deviceName = 'Neira Mobile Passkey',
   }) async {
@@ -77,7 +82,7 @@ class SecurityRepository {
       final rp = options['rp'] as Map<String, dynamic>?;
       final rpId = rp?['id'] as String? ?? 'neira.app';
 
-      final credential = await passkeyCrypto.createCredential(
+      final pending = await passkeyCrypto.prepareCredential(
         challenge: challenge,
         rpId: rpId,
       );
@@ -85,13 +90,17 @@ class SecurityRepository {
       final verifyRes = await dio.post<Map<String, dynamic>>(
         '/auth/passkeys/register/verify',
         data: {
-          'credentialId': credential.credentialId,
-          'publicKeySpkiBase64': credential.publicKeySpkiBase64,
-          'clientDataJsonBase64': credential.clientDataJsonBase64,
+          'credentialId': pending.payload.credentialId,
+          'publicKeySpkiBase64': pending.payload.publicKeySpkiBase64,
+          'clientDataJsonBase64': pending.payload.clientDataJsonBase64,
           'deviceName': deviceName,
           'transports': const ['internal'],
         },
       );
+
+      // Persist local private key strictly AFTER server verification succeeds
+      await passkeyCrypto.commitCredential(pending.record);
+
       return PasskeySummary.fromJson(
         verifyRes.data!['data'] as Map<String, dynamic>,
       );
@@ -100,9 +109,15 @@ class SecurityRepository {
     }
   }
 
-  Future<void> deletePasskey(String passkeyId) async {
+  Future<void> deletePasskey(
+    String passkeyId, {
+    String? credentialId,
+  }) async {
     try {
       await dio.delete<Map<String, dynamic>>('/auth/passkeys/$passkeyId');
+      if (credentialId != null && credentialId.isNotEmpty) {
+        await passkeyCrypto.deleteLocalCredential(credentialId);
+      }
     } on DioException catch (e) {
       throw Exception(_extractError(e, 'Failed to remove Passkey'));
     }
@@ -110,22 +125,42 @@ class SecurityRepository {
 
   Future<NeiraUser> signInWithPasskey({String? identifier}) async {
     try {
+      final trimmedId = identifier?.trim();
       final optRes = await dio.post<Map<String, dynamic>>(
         '/auth/passkeys/login/options',
         data: {
-          if (identifier != null && identifier.trim().isNotEmpty)
-            'identifier': identifier.trim(),
+          // Omit short identifiers (< 3 chars) so Zod min(3) validation never rejects
+          if (trimmedId != null && trimmedId.length >= 3)
+            'identifier': trimmedId,
         },
       );
       final options = optRes.data!['data'] as Map<String, dynamic>;
       final challengeId = options['challengeId'] as String;
       final challenge = options['challenge'] as String;
       final rpId = options['rpId'] as String? ?? 'neira.app';
+      final rawAllowed = options['allowCredentials'] as List<dynamic>? ?? const [];
+      final allowedIds = rawAllowed
+          .whereType<Map<String, dynamic>>()
+          .map((e) => e['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
 
       final assertion = await passkeyCrypto.signAssertion(
         challenge: challenge,
         rpId: rpId,
+        allowCredentialIds: allowedIds.isEmpty ? null : allowedIds,
       );
+
+      final deviceMeta = <String, dynamic>{};
+      if (deviceIdentity != null) {
+        try {
+          final identity = await deviceIdentity!.getOrCreateIdentity();
+          final platform = deviceIdentity!.detectPlatform();
+          deviceMeta['deviceId'] = identity.deviceId;
+          deviceMeta['deviceName'] = 'Neira Mobile ($platform)';
+          deviceMeta['platform'] = platform;
+        } catch (_) {}
+      }
 
       final verifyRes = await dio.post<Map<String, dynamic>>(
         '/auth/passkeys/login/verify',
@@ -135,6 +170,7 @@ class SecurityRepository {
           'clientDataJsonBase64': assertion.clientDataJsonBase64,
           'authenticatorDataBase64': assertion.authenticatorDataBase64,
           'signatureBase64': assertion.signatureBase64,
+          ...deviceMeta,
         },
       );
       return authRepository.persistAuthPayload(
@@ -165,5 +201,6 @@ final securityRepositoryProvider = Provider<SecurityRepository>((ref) {
     dio: ref.watch(dioProvider),
     authRepository: ref.watch(authRepositoryProvider),
     passkeyCrypto: ref.watch(passkeyCryptoServiceProvider),
+    deviceIdentity: ref.watch(deviceIdentityServiceProvider),
   );
 });

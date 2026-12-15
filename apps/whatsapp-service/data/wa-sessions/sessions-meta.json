@@ -1,0 +1,24 @@
+[
+  {
+    "id": "neira-otp-primary",
+    "label": "Neira Primary OTP Gateway",
+    "status": "DISCONNECTED",
+    "phoneNumber": null,
+    "jid": null,
+    "messagesSentCount": 0,
+    "lastError": null,
+    "lastConnectedAt": null,
+    "updatedAt": "2026-12-14T21:19:38.602Z"
+  },
+  {
+    "id": "neira-wa-test",
+    "label": "Test WA Gateway",
+    "status": "LOGGED_OUT",
+    "phoneNumber": null,
+    "jid": null,
+    "messagesSentCount": 1,
+    "lastError": null,
+    "lastConnectedAt": "2026-12-14T21:19:38.834Z",
+    "updatedAt": "2026-12-14T21:19:38.879Z"
+  }
+]

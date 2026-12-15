@@ -223,6 +223,9 @@ class _OnboardingWizardScreenState
       _otpSent = true;
       _verifiedPhoneE164 = result.phone;
     });
+    // Immediately rotate the single-use CAPTCHA so subsequent "Resend OTP" taps
+    // never replay an already-consumed challenge/token.
+    _captchaController.resetAndRefresh();
     _startResendTimer(result.resendCooldownSec);
   }
 
@@ -262,6 +265,18 @@ class _OnboardingWizardScreenState
     final outcome =
         await ref.read(authControllerProvider.notifier).signInWithGoogle();
     if (!mounted || outcome == null || outcome.cancelled) return;
+
+    if (outcome.requiresTwoFactor && outcome.twoFactorChallenge != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Two-factor verification required — please sign in via the Login screen.',
+          ),
+        ),
+      );
+      context.go('/login');
+      return;
+    }
 
     if (!outcome.requiresOnboarding && outcome.user != null) {
       context.go('/feed');
@@ -619,6 +634,14 @@ class _OnboardingWizardScreenState
   }
 
   Widget _buildStep2Profile() {
+    final matchingPreset = _kNeiraAvatarPresets.where(
+      (p) => p.url == _selectedAvatarUrl,
+    );
+    final isPresetAvatar = matchingPreset.isNotEmpty;
+    final activePreset =
+        isPresetAvatar ? matchingPreset.first : _kNeiraAvatarPresets.first;
+    final googleAvatarUrl = widget.initialGooglePrefill?.avatarUrl;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -638,26 +661,21 @@ class _OnboardingWizardScreenState
               CircleAvatar(
                 radius: 42,
                 backgroundColor: NeiraTheme.oceanTeal.withValues(alpha: 0.2),
-                child: Icon(
-                  _kNeiraAvatarPresets
-                      .firstWhere(
-                        (p) => p.url == _selectedAvatarUrl,
-                        orElse: () => _kNeiraAvatarPresets.first,
+                backgroundImage: !isPresetAvatar && _selectedAvatarUrl.isNotEmpty
+                    ? NetworkImage(_selectedAvatarUrl)
+                    : null,
+                child: isPresetAvatar
+                    ? Icon(
+                        activePreset.icon,
+                        size: 38,
+                        color: activePreset.color,
                       )
-                      .icon,
-                  size: 38,
-                  color: _kNeiraAvatarPresets
-                      .firstWhere(
-                        (p) => p.url == _selectedAvatarUrl,
-                        orElse: () => _kNeiraAvatarPresets.first,
-                      )
-                      .color,
-                ),
+                    : null,
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Choose Avatar Style',
-                style: TextStyle(fontSize: 12, color: NeiraTheme.mutedSlate),
+              Text(
+                isPresetAvatar ? 'Choose Avatar Style' : 'Google Account Photo',
+                style: const TextStyle(fontSize: 12, color: NeiraTheme.mutedSlate),
               ),
             ],
           ),
@@ -667,16 +685,30 @@ class _OnboardingWizardScreenState
           alignment: WrapAlignment.center,
           spacing: 10,
           runSpacing: 8,
-          children: _kNeiraAvatarPresets.map((preset) {
-            final selected = _selectedAvatarUrl == preset.url;
-            return ChoiceChip(
-              avatar: Icon(preset.icon, size: 16, color: preset.color),
-              label: Text(preset.label),
-              selected: selected,
-              onSelected: (_) =>
-                  setState(() => _selectedAvatarUrl = preset.url),
-            );
-          }).toList(),
+          children: [
+            if (googleAvatarUrl != null && googleAvatarUrl.isNotEmpty)
+              ChoiceChip(
+                avatar: const Icon(
+                  Icons.account_circle_rounded,
+                  size: 16,
+                  color: NeiraTheme.oceanTeal,
+                ),
+                label: const Text('Google Photo'),
+                selected: _selectedAvatarUrl == googleAvatarUrl,
+                onSelected: (_) =>
+                    setState(() => _selectedAvatarUrl = googleAvatarUrl),
+              ),
+            ..._kNeiraAvatarPresets.map((preset) {
+              final selected = _selectedAvatarUrl == preset.url;
+              return ChoiceChip(
+                avatar: Icon(preset.icon, size: 16, color: preset.color),
+                label: Text(preset.label),
+                selected: selected,
+                onSelected: (_) =>
+                    setState(() => _selectedAvatarUrl = preset.url),
+              );
+            }),
+          ],
         ),
         const SizedBox(height: 20),
         TextField(

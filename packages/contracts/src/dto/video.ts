@@ -55,9 +55,10 @@ export interface FeedSoundSummaryDto {
   id: string;
   title: string;
   artistName: string;
-  audioUrl: string;
+  audioUrl: string | null;
   coverUrl: string | null;
   durationMs: number;
+  status?: 'ACTIVE' | 'MUTED' | 'REMOVED';
 }
 
 export interface FeedPlaceSummaryDto {

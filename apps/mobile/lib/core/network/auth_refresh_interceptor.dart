@@ -8,7 +8,8 @@ typedef TokenRefreshFn = Future<({String accessToken, String refreshToken})?> Fu
 
 /// QueuedInterceptor guaranteeing single-flight silent refresh on HTTP 401.
 /// Concurrent failing requests wait until the rotated access token is saved,
-/// then replay automatically without triggering token reuse detection.
+/// then replay automatically using the already-rotated token without invoking
+/// `/auth/refresh` a second time (preventing refresh-token reuse revocation).
 class AuthRefreshInterceptor extends QueuedInterceptor {
   AuthRefreshInterceptor({
     required this.tokenStorage,
@@ -32,6 +33,8 @@ class AuthRefreshInterceptor extends QueuedInterceptor {
     final accessToken = await tokenStorage.getAccessToken();
     if (accessToken != null && accessToken.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $accessToken';
+    } else {
+      options.headers.remove('Authorization');
     }
     handler.next(options);
   }
@@ -48,6 +51,32 @@ class AuthRefreshInterceptor extends QueuedInterceptor {
     if (statusCode != 401 || alreadyRetried || isAuthRefreshCall) {
       handler.next(err);
       return;
+    }
+
+    // Deduplication check: if another queued 401 already rotated the access token,
+    // immediately replay this request with the latest stored token instead of
+    // calling /auth/refresh again with an already-rotated token.
+    final failedAuthHeader =
+        err.requestOptions.headers['Authorization']?.toString();
+    final currentAccess = await tokenStorage.getAccessToken();
+    if (currentAccess != null &&
+        currentAccess.isNotEmpty &&
+        failedAuthHeader != null &&
+        failedAuthHeader != 'Bearer $currentAccess') {
+      try {
+        final retryOptions = err.requestOptions;
+        retryOptions.extra[_retryExtraKey] = true;
+        retryOptions.headers['Authorization'] = 'Bearer $currentAccess';
+        final response = await dio.fetch<dynamic>(retryOptions);
+        handler.resolve(response);
+        return;
+      } on DioException catch (retryErr) {
+        handler.next(retryErr);
+        return;
+      } catch (_) {
+        handler.next(err);
+        return;
+      }
     }
 
     final storedRefresh = await tokenStorage.getRefreshToken();
@@ -78,6 +107,12 @@ class AuthRefreshInterceptor extends QueuedInterceptor {
 
       final response = await dio.fetch<dynamic>(retryOptions);
       handler.resolve(response);
+    } on DioException catch (retryErr) {
+      if (retryErr.response?.statusCode == 401) {
+        await tokenStorage.clear();
+        await onSessionExpired?.call();
+      }
+      handler.next(retryErr);
     } catch (_) {
       await tokenStorage.clear();
       await onSessionExpired?.call();

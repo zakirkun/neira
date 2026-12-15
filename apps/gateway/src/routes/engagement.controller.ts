@@ -190,4 +190,15 @@ export class EngagementGatewayController {
       body,
     });
   }
+
+  @RateLimit({ limit: 15, windowSec: 60 })
+  @Post('reports')
+  submitReport(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: '/internal/reports',
+      method: 'POST',
+      body,
+    });
+  }
 }

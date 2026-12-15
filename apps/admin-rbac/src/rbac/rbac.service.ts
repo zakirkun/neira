@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,6 +9,7 @@ import { asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   PERMISSIONS,
+  type AdminAccessContext,
   type FlatMenuItemDto,
   type MenuSectionGroup,
   type PermissionCode,
@@ -194,7 +196,7 @@ export class RbacService {
   }
 
   async updateRolePermissions(
-    actorId: string,
+    actor: AdminAccessContext,
     roleId: string,
     rawBody: unknown,
     meta?: { ipAddress?: string; userAgent?: string },
@@ -204,6 +206,19 @@ export class RbacService {
     const [role] = await adminDb.select().from(roles).where(eq(roles.id, roleId)).limit(1);
     if (!role) {
       throw new NotFoundException({ code: 'ROLE_NOT_FOUND', message: 'Role not found' });
+    }
+
+    if (role.isSystem && !actor.admin.isSuperAdmin) {
+      throw new ForbiddenException({
+        code: 'SYSTEM_ROLE_LOCKED',
+        message: 'Only Super Admins can modify built-in system roles',
+      });
+    }
+    if (role.code === 'super_admin') {
+      throw new BadRequestException({
+        code: 'SUPER_ADMIN_ROLE_IMMUTABLE',
+        message: 'The built-in super_admin role cannot have its permission set altered',
+      });
     }
 
     const beforePerms = await adminDb
@@ -243,7 +258,7 @@ export class RbacService {
 
     await this.redis.invalidateAllAdminAccess();
     await this.audit.record({
-      adminUserId: actorId,
+      adminUserId: actor.admin.id,
       action: 'RBAC_ROLE_PERMISSIONS_UPDATED',
       targetType: 'ROLE',
       targetId: roleId,

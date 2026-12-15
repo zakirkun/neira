@@ -121,7 +121,10 @@ export function inferMediaContentType(key: string, s3ContentType?: string): stri
   return s3ContentType ?? 'application/octet-stream';
 }
 
-export function buildMediaCacheControl(bucket: string): string {
+export function buildMediaCacheControl(bucket: string, key?: string): string {
+  if (bucket === MINIO_BUCKETS.ASSETS && key?.startsWith('dm/')) {
+    return 'private, no-store';
+  }
   if (bucket === MINIO_BUCKETS.MEDIA) {
     return 'public, max-age=31536000, immutable';
   }

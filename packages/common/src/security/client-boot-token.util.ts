@@ -245,7 +245,7 @@ export function verifyClientBootToken(
     throw new Error('CLIENT_TOKEN_INVALID_SIGNATURE');
   }
 
-  if (parsed.exp <= nowSec) {
+  if (typeof parsed.exp !== 'number' || !Number.isFinite(parsed.exp) || parsed.exp <= nowSec) {
     throw new Error('CLIENT_TOKEN_EXPIRED');
   }
 
@@ -258,9 +258,14 @@ export function verifyClientBootToken(
     }
   }
 
-  if (parsed.uaHash && options?.expectedUserAgent) {
-    const actualUaHash = hashUserAgent(options.expectedUserAgent);
-    if (actualUaHash && actualUaHash !== parsed.uaHash) {
+  if (parsed.uaHash) {
+    const actualUaHash = hashUserAgent(options?.expectedUserAgent);
+    if (!actualUaHash) {
+      throw new Error('CLIENT_TOKEN_UA_MISMATCH');
+    }
+    const ua = Buffer.from(parsed.uaHash, 'utf8');
+    const ub = Buffer.from(actualUaHash, 'utf8');
+    if (ua.length !== ub.length || !timingSafeEqual(ua, ub)) {
       throw new Error('CLIENT_TOKEN_UA_MISMATCH');
     }
   }

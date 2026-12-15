@@ -6,3 +6,5 @@ export * from './rabbitmq/rabbitmq.util';
 export * from './media/media-ticket.util';
 export * from './phone/phone.util';
 export * from './security/client-boot-token.util';
+export * from './security/secret-config.util';
+export * from './env/load-root-env.util';

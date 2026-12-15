@@ -51,7 +51,7 @@ export interface ForgotPasswordRequestDto {
 }
 
 export interface ForgotPasswordRequestResponseDto {
-  phone: string;
+  resetToken: string;
   phoneMasked: string;
   expiresInSec: number;
   resendAfterSec: number;
@@ -59,7 +59,8 @@ export interface ForgotPasswordRequestResponseDto {
 }
 
 export interface ForgotPasswordResetDto {
-  phone: string;
+  resetToken?: string;
+  phone?: string;
   code: string;
   newPassword: string;
   captchaToken?: string;

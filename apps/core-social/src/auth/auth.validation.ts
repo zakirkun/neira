@@ -62,12 +62,17 @@ export const forgotPasswordRequestSchema = z.object({
   ...captchaFieldsShape,
 });
 
-export const forgotPasswordResetSchema = z.object({
-  phone: z.string().trim().min(8).max(32),
-  code: z.string().trim().regex(/^\d{6}$/, 'Reset OTP code must be 6 digits'),
-  newPassword: z.string().min(8).max(128),
-  ...captchaFieldsShape,
-});
+export const forgotPasswordResetSchema = z
+  .object({
+    resetToken: z.string().min(20).max(1024).optional(),
+    phone: z.string().trim().min(8).max(32).optional(),
+    code: z.string().trim().regex(/^\d{6}$/, 'Reset OTP code must be 6 digits'),
+    newPassword: z.string().min(8).max(128),
+    ...captchaFieldsShape,
+  })
+  .refine((v) => Boolean(v.resetToken || v.phone), {
+    message: 'Either resetToken or phone is required',
+  });
 
 export const googleLoginSchema = z.object({
   idToken: z.string().min(20).max(4096),

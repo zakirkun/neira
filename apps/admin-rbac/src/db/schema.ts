@@ -126,55 +126,90 @@ export const moderationReports = pgTable(
   (table) => [index('idx_mod_queue').on(table.status, table.priority, table.createdAt)],
 );
 
-export const moderationActions = pgTable('moderation_actions', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  reportId: uuid('report_id').references(() => moderationReports.id, { onDelete: 'set null' }),
-  adminUserId: uuid('admin_user_id')
-    .notNull()
-    .references(() => adminUsers.id),
-  targetType: varchar('target_type', { length: 24 }).notNull(),
-  targetId: uuid('target_id').notNull(),
-  actionType: varchar('action_type', { length: 32 }).notNull(),
-  reason: text('reason').notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const moderationActions = pgTable(
+  'moderation_actions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    reportId: uuid('report_id').references(() => moderationReports.id, { onDelete: 'set null' }),
+    adminUserId: uuid('admin_user_id')
+      .notNull()
+      .references(() => adminUsers.id),
+    targetType: varchar('target_type', { length: 24 }).notNull(),
+    targetId: uuid('target_id').notNull(),
+    actionType: varchar('action_type', { length: 32 }).notNull(),
+    reason: text('reason').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_mod_actions_target').on(table.targetType, table.targetId)],
+);
 
-export const userStrikes = pgTable('user_strikes', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id').notNull(),
-  moderationActionId: uuid('moderation_action_id')
-    .notNull()
-    .references(() => moderationActions.id, { onDelete: 'cascade' }),
-  severityPoints: integer('severity_points').default(1).notNull(),
-  reason: text('reason').notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const userStrikes = pgTable(
+  'user_strikes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').notNull(),
+    moderationActionId: uuid('moderation_action_id')
+      .notNull()
+      .references(() => moderationActions.id, { onDelete: 'cascade' }),
+    severityPoints: integer('severity_points').default(1).notNull(),
+    reason: text('reason').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_user_strikes_user_exp').on(table.userId, table.expiresAt)],
+);
 
-export const transcodeJobs = pgTable('transcode_jobs', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  videoId: uuid('video_id').notNull().unique(),
-  rawObjectKey: varchar('raw_object_key', { length: 512 }).notNull(),
-  status: varchar('status', { length: 24 }).default('QUEUED').notNull(),
-  attemptCount: integer('attempt_count').default(0).notNull(),
-  durationMs: integer('duration_ms'),
-  outputProfiles: jsonb('output_profiles').$type<Record<string, unknown>>(),
-  errorMessage: text('error_message'),
-  startedAt: timestamp('started_at', { withTimezone: true }),
-  completedAt: timestamp('completed_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const transcodeJobs = pgTable(
+  'transcode_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    videoId: uuid('video_id').notNull().unique(),
+    rawObjectKey: varchar('raw_object_key', { length: 512 }).notNull(),
+    status: varchar('status', { length: 24 }).default('QUEUED').notNull(),
+    attemptCount: integer('attempt_count').default(0).notNull(),
+    durationMs: integer('duration_ms'),
+    outputProfiles: jsonb('output_profiles').$type<Record<string, unknown>>(),
+    errorMessage: text('error_message'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_transcode_jobs_status_created').on(table.status, table.createdAt)],
+);
 
-export const auditLogs = pgTable('audit_logs', {
-  id: bigserial('id', { mode: 'number' }).primaryKey(),
-  adminUserId: uuid('admin_user_id').references(() => adminUsers.id, { onDelete: 'set null' }),
-  action: varchar('action', { length: 120 }).notNull(),
-  targetType: varchar('target_type', { length: 48 }),
-  targetId: varchar('target_id', { length: 128 }),
-  beforeState: jsonb('before_state').$type<Record<string, unknown>>(),
-  afterState: jsonb('after_state').$type<Record<string, unknown>>(),
-  ipAddress: inet('ip_address'),
-  userAgent: varchar('user_agent', { length: 512 }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    adminUserId: uuid('admin_user_id').references(() => adminUsers.id, { onDelete: 'set null' }),
+    action: varchar('action', { length: 120 }).notNull(),
+    targetType: varchar('target_type', { length: 48 }),
+    targetId: varchar('target_id', { length: 128 }),
+    beforeState: jsonb('before_state').$type<Record<string, unknown>>(),
+    afterState: jsonb('after_state').$type<Record<string, unknown>>(),
+    ipAddress: inet('ip_address'),
+    userAgent: varchar('user_agent', { length: 512 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_audit_logs_created').on(table.createdAt),
+    index('idx_audit_logs_admin').on(table.adminUserId, table.createdAt),
+  ],
+);
+
+export const outboxEvents = pgTable(
+  'outbox_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    routingKey: varchar('routing_key', { length: 120 }).notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    correlationId: varchar('correlation_id', { length: 128 }),
+    status: varchar('status', { length: 16 }).default('PENDING').notNull(),
+    attempts: integer('attempts').default(0).notNull(),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+  },
+  (table) => [index('idx_outbox_events_status_created').on(table.status, table.createdAt)],
+);

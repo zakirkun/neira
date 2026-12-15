@@ -29,3 +29,17 @@ test('GatewayMetricsService renders valid Prometheus exposition text format', ()
   assert.ok(output.includes('neira_media_proxy_requests_total{tier="media_hls",status="206"} 1'));
   assert.ok(output.includes('neira_process_resident_memory_bytes '));
 });
+
+test('GatewayMetricsService escapes label injection characters and caps cardinality', () => {
+  const svc = new GatewayMetricsService();
+  svc.recordHttpRequest('GET', '/api/v1/test"}\\ninjected', 404, 12);
+  const rendered = svc.renderPrometheusText();
+  assert.ok(!rendered.includes('route="/api/v1/test"}\ninjected"'));
+  assert.ok(rendered.includes('route="/api/v1/test\\"}\\\\ninjected"'));
+
+  for (let i = 0; i < 600; i += 1) {
+    svc.recordHttpRequest('GET', `/api/v1/dynamic-${i}`, 404, 5);
+  }
+  const capped = svc.renderPrometheusText();
+  assert.ok(capped.includes('route="/overflow"'));
+});

@@ -1,4 +1,7 @@
 import { defineConfig } from 'drizzle-kit';
+import { loadRootEnv } from '@neira/common';
+
+loadRootEnv();
 
 export default defineConfig({
   schema: './src/db/schema.ts',

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -31,6 +32,7 @@ import {
   watchEvents,
 } from '../db/schema';
 import { parseWithSchema } from '../auth/auth.validation';
+import { AccessControlService } from '../common/access-control.service';
 import { RedisService } from '../common/redis.service';
 import { RabbitMqService } from '../common/rabbitmq.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -69,6 +71,13 @@ const watchBatchSchema = z.object({
     .max(50),
 });
 
+const createReportSchema = z.object({
+  targetType: z.enum(['VIDEO', 'COMMENT', 'USER', 'SOUND', 'DM_MESSAGE']),
+  targetId: z.string().uuid(),
+  reasonCode: z.string().trim().min(2).max(32),
+  reasonDetails: z.string().trim().max(1000).optional(),
+});
+
 const FEED_SEEN_TTL_SEC = 7 * 24 * 60 * 60;
 
 @Injectable()
@@ -79,21 +88,16 @@ export class EngagementService {
     private readonly rabbitmq: RabbitMqService,
     private readonly notifications: NotificationsService,
     private readonly videosService: VideosService,
+    private readonly accessControl: AccessControlService,
   ) {}
 
   // =========================================================================
   // Likes (Optimistic + Redis Write-Behind)
   // =========================================================================
   async likeVideo(userId: string, videoId: string): Promise<LikeToggleResponseDto> {
-    const [video] = await socialDb
-      .select({ id: videos.id, authorId: videos.authorId, likesCount: videos.likesCount, posterUrl: videos.posterUrl })
-      .from(videos)
-      .where(and(eq(videos.id, videoId), isNull(videos.deletedAt)))
-      .limit(1);
-
-    if (!video) {
-      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
-    }
+    const video = await this.accessControl.assertVideoAccessible(videoId, userId, {
+      requirePublished: true,
+    });
 
     const inserted = await socialDb
       .insert(videoLikes)
@@ -168,33 +172,40 @@ export class EngagementService {
     viewerId?: string,
     limitRaw = 25,
   ): Promise<CommentDto[]> {
+    await this.accessControl.assertVideoAccessible(videoId, viewerId, { requirePublished: true });
     const limit = Math.min(Math.max(1, limitRaw), 100);
-    const rows = await socialDb
-      .select({
-        comment: comments,
-        author: {
-          id: users.id,
-          username: users.username,
-          displayName: users.displayName,
-          avatarUrl: users.avatarUrl,
-          avatarThumbhash: users.avatarThumbhash,
-          isVerified: users.isVerified,
-        },
-      })
-      .from(comments)
-      .innerJoin(users, eq(comments.authorId, users.id))
-      .where(
-        and(
-          eq(comments.videoId, videoId),
-          isNull(comments.parentCommentId),
-          eq(comments.status, 'ACTIVE'),
-          isNull(comments.deletedAt),
-        ),
-      )
-      .orderBy(desc(comments.isPinned), desc(comments.likesCount), desc(comments.createdAt))
-      .limit(limit);
+    const [rows, blockedIds] = await Promise.all([
+      socialDb
+        .select({
+          comment: comments,
+          author: {
+            id: users.id,
+            username: users.username,
+            displayName: users.displayName,
+            avatarUrl: users.avatarUrl,
+            avatarThumbhash: users.avatarThumbhash,
+            isVerified: users.isVerified,
+          },
+        })
+        .from(comments)
+        .innerJoin(users, eq(comments.authorId, users.id))
+        .where(
+          and(
+            eq(comments.videoId, videoId),
+            isNull(comments.parentCommentId),
+            eq(comments.status, 'ACTIVE'),
+            isNull(comments.deletedAt),
+          ),
+        )
+        .orderBy(desc(comments.isPinned), desc(comments.likesCount), desc(comments.createdAt))
+        .limit(limit),
+      this.accessControl.getBlockedUserIds(viewerId),
+    ]);
 
-    return this.attachCommentLikes(rows, viewerId);
+    return this.attachCommentLikes(
+      rows.filter((r) => !blockedIds.has(r.author.id)),
+      viewerId,
+    );
   }
 
   async listCommentReplies(
@@ -202,32 +213,50 @@ export class EngagementService {
     viewerId?: string,
     limitRaw = 25,
   ): Promise<CommentDto[]> {
-    const limit = Math.min(Math.max(1, limitRaw), 100);
-    const rows = await socialDb
-      .select({
-        comment: comments,
-        author: {
-          id: users.id,
-          username: users.username,
-          displayName: users.displayName,
-          avatarUrl: users.avatarUrl,
-          avatarThumbhash: users.avatarThumbhash,
-          isVerified: users.isVerified,
-        },
-      })
+    const [parent] = await socialDb
+      .select({ videoId: comments.videoId })
       .from(comments)
-      .innerJoin(users, eq(comments.authorId, users.id))
-      .where(
-        and(
-          eq(comments.parentCommentId, parentCommentId),
-          eq(comments.status, 'ACTIVE'),
-          isNull(comments.deletedAt),
-        ),
-      )
-      .orderBy(asc(comments.createdAt))
-      .limit(limit);
+      .where(and(eq(comments.id, parentCommentId), isNull(comments.deletedAt)))
+      .limit(1);
+    if (!parent) {
+      throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found' });
+    }
+    await this.accessControl.assertVideoAccessible(parent.videoId, viewerId, {
+      requirePublished: true,
+    });
 
-    return this.attachCommentLikes(rows, viewerId);
+    const limit = Math.min(Math.max(1, limitRaw), 100);
+    const [rows, blockedIds] = await Promise.all([
+      socialDb
+        .select({
+          comment: comments,
+          author: {
+            id: users.id,
+            username: users.username,
+            displayName: users.displayName,
+            avatarUrl: users.avatarUrl,
+            avatarThumbhash: users.avatarThumbhash,
+            isVerified: users.isVerified,
+          },
+        })
+        .from(comments)
+        .innerJoin(users, eq(comments.authorId, users.id))
+        .where(
+          and(
+            eq(comments.parentCommentId, parentCommentId),
+            eq(comments.status, 'ACTIVE'),
+            isNull(comments.deletedAt),
+          ),
+        )
+        .orderBy(asc(comments.createdAt))
+        .limit(limit),
+      this.accessControl.getBlockedUserIds(viewerId),
+    ]);
+
+    return this.attachCommentLikes(
+      rows.filter((r) => !blockedIds.has(r.author.id)),
+      viewerId,
+    );
   }
 
   async createComment(
@@ -237,20 +266,9 @@ export class EngagementService {
   ): Promise<CommentDto> {
     const dto = parseWithSchema(createCommentSchema, rawBody);
 
-    const [video] = await socialDb
-      .select({
-        id: videos.id,
-        authorId: videos.authorId,
-        allowComments: videos.allowComments,
-        posterUrl: videos.posterUrl,
-      })
-      .from(videos)
-      .where(and(eq(videos.id, videoId), isNull(videos.deletedAt)))
-      .limit(1);
-
-    if (!video) {
-      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
-    }
+    const video = await this.accessControl.assertVideoAccessible(videoId, userId, {
+      requirePublished: true,
+    });
     if (!video.allowComments) {
       throw new ForbiddenException({
         code: 'COMMENTS_DISABLED',
@@ -368,6 +386,7 @@ export class EngagementService {
       .select({
         id: comments.id,
         videoId: comments.videoId,
+        authorId: comments.authorId,
         likedByCreator: comments.likedByCreator,
       })
       .from(comments)
@@ -378,13 +397,14 @@ export class EngagementService {
       throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found' });
     }
 
-    const [video] = await socialDb
-      .select({ authorId: videos.authorId })
-      .from(videos)
-      .where(eq(videos.id, comment.videoId))
-      .limit(1);
+    const video = await this.accessControl.assertVideoAccessible(comment.videoId, userId, {
+      requirePublished: true,
+    });
+    if (await this.accessControl.isBlockedEitherWay(userId, comment.authorId)) {
+      throw new NotFoundException({ code: 'COMMENT_NOT_FOUND', message: 'Comment not found' });
+    }
 
-    const isCreator = video?.authorId === userId;
+    const isCreator = video.authorId === userId;
     let likedByCreator = comment.likedByCreator;
 
     if (like) {
@@ -548,15 +568,9 @@ export class EngagementService {
   ): Promise<BookmarkToggleResponseDto> {
     const dto = parseWithSchema(bookmarkBodySchema, rawBody ?? {});
 
-    const [video] = await socialDb
-      .select({ id: videos.id, bookmarksCount: videos.bookmarksCount })
-      .from(videos)
-      .where(and(eq(videos.id, videoId), isNull(videos.deletedAt)))
-      .limit(1);
-
-    if (!video) {
-      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
-    }
+    const video = await this.accessControl.assertVideoAccessible(videoId, userId, {
+      requirePublished: true,
+    });
 
     if (dto.folderId) {
       const [folder] = await socialDb
@@ -569,19 +583,18 @@ export class EngagementService {
       }
     }
 
-    const existing = await socialDb
-      .select({ videoId: bookmarks.videoId })
-      .from(bookmarks)
-      .where(and(eq(bookmarks.userId, userId), eq(bookmarks.videoId, videoId)))
-      .limit(1);
-
-    let nextCount = video.bookmarksCount;
-    if (existing.length === 0) {
-      await socialDb.insert(bookmarks).values({
+    const inserted = await socialDb
+      .insert(bookmarks)
+      .values({
         userId,
         videoId,
         folderId: dto.folderId ?? null,
-      });
+      })
+      .onConflictDoNothing()
+      .returning({ videoId: bookmarks.videoId });
+
+    let nextCount = video.bookmarksCount;
+    if (inserted.length > 0) {
       nextCount += 1;
       await this.counterSync.incrementVideoCounter(videoId, 'bookmarks', 1);
     } else if (dto.folderId !== undefined) {
@@ -649,16 +662,10 @@ export class EngagementService {
   // =========================================================================
   // Shares & Watch Telemetry Batch Ingestion
   // =========================================================================
-  async trackShare(videoId: string): Promise<ShareTrackResponseDto> {
-    const [video] = await socialDb
-      .select({ id: videos.id, sharesCount: videos.sharesCount })
-      .from(videos)
-      .where(and(eq(videos.id, videoId), isNull(videos.deletedAt)))
-      .limit(1);
-
-    if (!video) {
-      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
-    }
+  async trackShare(videoId: string, viewerId?: string): Promise<ShareTrackResponseDto> {
+    const video = await this.accessControl.assertVideoAccessible(videoId, viewerId, {
+      requirePublished: true,
+    });
 
     await this.counterSync.incrementVideoCounter(videoId, 'shares', 1);
     const webBase = (process.env.PUBLIC_WEB_BASE_URL ?? 'https://neira.app').replace(/\/$/, '');
@@ -676,8 +683,38 @@ export class EngagementService {
   ): Promise<WatchBatchResponseDto> {
     const dto = parseWithSchema(watchBatchSchema, rawBody);
 
+    // Filter to existing, published, non-blocked videos to prevent FK crashes and private-video probing
+    const uniqueVideoIds = Array.from(new Set(dto.events.map((e) => e.videoId)));
+    const [validRows, blockedIds] = await Promise.all([
+      socialDb
+        .select({ id: videos.id, authorId: videos.authorId, visibility: videos.visibility })
+        .from(videos)
+        .where(
+          and(
+            inArray(videos.id, uniqueVideoIds),
+            eq(videos.status, 'PUBLISHED'),
+            isNull(videos.deletedAt),
+          ),
+        ),
+      this.accessControl.getBlockedUserIds(userId),
+    ]);
+
+    const allowedIds = new Set<string>();
+    for (const row of validRows) {
+      if (row.authorId === userId) {
+        allowedIds.add(row.id);
+      } else if (!blockedIds.has(row.authorId) && row.visibility !== 'PRIVATE') {
+        allowedIds.add(row.id);
+      }
+    }
+
+    const filteredEvents = dto.events.filter((evt) => allowedIds.has(evt.videoId));
+    if (filteredEvents.length === 0) {
+      return { ingested: 0 };
+    }
+
     await socialDb.insert(watchEvents).values(
-      dto.events.map((evt) => ({
+      filteredEvents.map((evt) => ({
         userId: userId ?? null,
         videoId: evt.videoId,
         watchDurationMs: evt.watchDurationMs,
@@ -689,7 +726,7 @@ export class EngagementService {
     );
 
     const seenIds: string[] = [];
-    for (const evt of dto.events) {
+    for (const evt of filteredEvents) {
       seenIds.push(evt.videoId);
       await this.counterSync.incrementVideoCounter(evt.videoId, 'views', 1);
     }
@@ -714,7 +751,7 @@ export class EngagementService {
         tagsByVideo.set(row.videoId, list);
       }
 
-      for (const evt of dto.events) {
+      for (const evt of filteredEvents) {
         const delta = computeInterestAffinityDelta(evt);
         for (const tag of tagsByVideo.get(evt.videoId) ?? []) {
           tagDeltas.set(tag, (tagDeltas.get(tag) ?? 0) + delta);
@@ -735,7 +772,36 @@ export class EngagementService {
       }
     }
 
-    return { ingested: dto.events.length };
+    return { ingested: filteredEvents.length };
+  }
+
+  async submitReport(
+    reporterId: string,
+    rawBody: unknown,
+    correlationId?: string,
+  ): Promise<{ reportId: string; status: 'SUBMITTED' }> {
+    const dto = parseWithSchema(createReportSchema, rawBody);
+    const reportId = randomUUID();
+    const highPriorityReasons = new Set(['CSAM', 'SELF_HARM', 'VIOLENCE', 'TERRORISM']);
+    const normalizedReason = dto.reasonCode.toUpperCase();
+
+    await this.rabbitmq
+      .publish(
+        ROUTING_KEYS.REPORT_CREATED,
+        {
+          reportId,
+          reporterId,
+          targetType: dto.targetType,
+          targetId: dto.targetId,
+          reasonCode: normalizedReason,
+          reasonDetails: dto.reasonDetails,
+          priority: highPriorityReasons.has(normalizedReason) ? 'URGENT' : 'NORMAL',
+        },
+        correlationId,
+      )
+      .catch(() => undefined);
+
+    return { reportId, status: 'SUBMITTED' };
   }
 
   private async attachCommentLikes(

@@ -7,6 +7,7 @@ class CommentItem {
   const CommentItem({
     required this.id,
     required this.videoId,
+    this.authorId,
     required this.authorUsername,
     required this.authorDisplayName,
     required this.body,
@@ -20,6 +21,7 @@ class CommentItem {
 
   final String id;
   final String videoId;
+  final String? authorId;
   final String authorUsername;
   final String authorDisplayName;
   final String body;
@@ -31,6 +33,7 @@ class CommentItem {
   final bool hasLiked;
 
   CommentItem copyWith({
+    bool? isPinned,
     bool? hasLiked,
     int? likesCount,
     int? repliesCount,
@@ -38,11 +41,12 @@ class CommentItem {
     return CommentItem(
       id: id,
       videoId: videoId,
+      authorId: authorId,
       authorUsername: authorUsername,
       authorDisplayName: authorDisplayName,
       body: body,
       parentCommentId: parentCommentId,
-      isPinned: isPinned,
+      isPinned: isPinned ?? this.isPinned,
       likedByCreator: likedByCreator,
       likesCount: likesCount ?? this.likesCount,
       repliesCount: repliesCount ?? this.repliesCount,
@@ -52,12 +56,16 @@ class CommentItem {
 
   factory CommentItem.fromJson(Map<String, dynamic> json) {
     final author = json['author'] as Map<String, dynamic>? ?? const {};
+    final username = author['username'] as String? ?? 'neira_user';
+    final displayName = (author['displayName'] as String?)?.trim();
     return CommentItem(
       id: json['id'] as String,
       videoId: json['videoId'] as String,
+      authorId: (author['id'] ?? json['userId']) as String?,
       parentCommentId: json['parentCommentId'] as String?,
-      authorUsername: author['username'] as String? ?? 'neira_user',
-      authorDisplayName: author['displayName'] as String? ?? 'Neira User',
+      authorUsername: username,
+      authorDisplayName:
+          (displayName != null && displayName.isNotEmpty) ? displayName : username,
       body: json['body'] as String? ?? '',
       isPinned: json['isPinned'] as bool? ?? false,
       likedByCreator: json['likedByCreator'] as bool? ?? false,
@@ -165,7 +173,11 @@ class EngagementRepository {
     }
   }
 
-  Future<void> toggleBookmark(String videoId, {required bool bookmark, String? folderId}) async {
+  Future<void> toggleBookmark(
+    String videoId, {
+    required bool bookmark,
+    String? folderId,
+  }) async {
     if (bookmark) {
       await _dio.post<void>(
         '/videos/$videoId/bookmark',
@@ -176,10 +188,27 @@ class EngagementRepository {
     }
   }
 
+  Future<void> recordShare(String videoId) async {
+    await _dio.post<void>('/videos/$videoId/share');
+  }
+
   Future<List<CommentItem>> fetchComments(String videoId) async {
     final res = await _dio.get<Map<String, dynamic>>('/videos/$videoId/comments');
     final list = res.data?['data'] as List<dynamic>? ?? const [];
-    return list.cast<Map<String, dynamic>>().map(CommentItem.fromJson).toList();
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(CommentItem.fromJson)
+        .toList();
+  }
+
+  Future<List<CommentItem>> fetchCommentReplies(String commentId) async {
+    final res =
+        await _dio.get<Map<String, dynamic>>('/comments/$commentId/replies');
+    final list = res.data?['data'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(CommentItem.fromJson)
+        .toList();
   }
 
   Future<CommentItem> postComment({
@@ -195,6 +224,40 @@ class EngagementRepository {
       },
     );
     return CommentItem.fromJson(res.data!['data'] as Map<String, dynamic>);
+  }
+
+  Future<void> toggleCommentLike(String commentId, {required bool like}) async {
+    if (like) {
+      await _dio.post<void>('/comments/$commentId/like');
+    } else {
+      await _dio.delete<void>('/comments/$commentId/like');
+    }
+  }
+
+  Future<void> pinComment(String commentId) async {
+    await _dio.post<void>('/comments/$commentId/pin');
+  }
+
+  Future<void> deleteComment(String commentId) async {
+    await _dio.delete<void>('/comments/$commentId');
+  }
+
+  Future<void> reportContent({
+    required String targetType,
+    required String targetId,
+    required String reason,
+    String? details,
+  }) async {
+    await _dio.post<void>(
+      '/reports',
+      data: {
+        'targetType': targetType,
+        'targetId': targetId,
+        'reason': reason,
+        if (details != null && details.trim().isNotEmpty)
+          'details': details.trim(),
+      },
+    );
   }
 
   Future<void> sendWatchBatch(List<WatchTelemetryEvent> events) async {

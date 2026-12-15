@@ -224,7 +224,10 @@ class _SecuritySettingsScreenState
       _error = null;
     });
     try {
-      await ref.read(securityRepositoryProvider).deletePasskey(pk.id);
+      await ref.read(securityRepositoryProvider).deletePasskey(
+            pk.id,
+            credentialId: pk.credentialId,
+          );
       if (!mounted) return;
       setState(() => _busy = false);
       await _loadStatus();
@@ -492,7 +495,7 @@ class _SecuritySettingsScreenState
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'Sign in instantly using hardware-backed ECDSA P-256 Passkey cryptography instead of passwords.',
+                            'Sign in passwordlessly using a device-bound Ed25519 FIDO2/WebAuthn Passkey stored in encrypted device secure storage.',
                             style: TextStyle(
                               fontSize: 13,
                               color: NeiraTheme.mutedSlate,

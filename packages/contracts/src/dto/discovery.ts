@@ -1,4 +1,5 @@
 import type { UserProfileDto } from './auth.js';
+import type { PlaceDetailDto } from './places.js';
 import type { VideoFeedItemDto } from './video.js';
 
 export interface SoundDetailDto {
@@ -8,7 +9,7 @@ export interface SoundDetailDto {
   sourceVideoId: string | null;
   title: string;
   artistName: string;
-  audioUrl: string;
+  audioUrl: string | null;
   coverUrl: string | null;
   waveformPeaks: number[];
   durationMs: number;
@@ -27,7 +28,7 @@ export interface HashtagDto {
   isFeatured: boolean;
 }
 
-export type SearchTabType = 'top' | 'videos' | 'users' | 'sounds' | 'hashtags';
+export type SearchTabType = 'top' | 'videos' | 'users' | 'sounds' | 'hashtags' | 'places';
 
 export interface UnifiedSearchResultDto {
   query: string;
@@ -35,6 +36,7 @@ export interface UnifiedSearchResultDto {
   users: UserProfileDto[];
   sounds: SoundDetailDto[];
   hashtags: HashtagDto[];
+  places?: PlaceDetailDto[];
 }
 
 export type NotificationType =

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -6,7 +7,11 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { eq, isNull, or, and } from 'drizzle-orm';
-import { hashPhoneForContactMatch, maskPhoneNumber, normalizePhoneToE164 } from '@neira/common';
+import {
+  hashPhoneForServerStorage,
+  maskPhoneNumber,
+  normalizePhoneToE164,
+} from '@neira/common';
 import type {
   AuthResponseDto,
   ForgotPasswordRequestResponseDto,
@@ -39,7 +44,11 @@ import {
   registerSchema,
   twoFactorVerifyLoginSchema,
 } from './auth.validation';
-import { OtpService, verifyOtpVerificationToken } from './otp.service';
+import {
+  OtpService,
+  signPasswordResetToken,
+  verifyPasswordResetToken,
+} from './otp.service';
 import { CaptchaService } from './captcha.service';
 import { SecurityService } from './security.service';
 import {
@@ -51,12 +60,13 @@ import {
 export function toUserProfileDto(
   row: typeof users.$inferSelect,
   isFollowing?: boolean,
+  includePrivateFields = false,
 ): UserProfileDto {
   return {
     id: row.id,
     username: row.username,
     displayName: row.displayName,
-    phone: row.phone,
+    ...(includePrivateFields ? { phone: row.phone } : {}),
     bio: row.bio,
     avatarUrl: row.avatarUrl,
     avatarThumbhash: row.avatarThumbhash,
@@ -104,7 +114,11 @@ export class AuthService {
     }
 
     try {
-      verifyOtpVerificationToken(dto.otpVerificationToken, normalizedPhone);
+      await this.otpService.consumeOtpVerificationToken(
+        dto.otpVerificationToken,
+        normalizedPhone,
+        'REGISTER',
+      );
     } catch (err) {
       throw new UnauthorizedException({
         code: 'PHONE_OTP_NOT_VERIFIED',
@@ -130,7 +144,7 @@ export class AuthService {
       }
     }
 
-    const phoneHash = hashPhoneForContactMatch(normalizedPhone);
+    const phoneHash = hashPhoneForServerStorage(normalizedPhone);
     const conflictConditions = [
       eq(users.username, normalizedUsername),
       eq(users.phone, normalizedPhone),
@@ -318,7 +332,7 @@ export class AuthService {
 
     const otpRes = await this.otpService.requestOtp(user.phone, 'PASSWORD_RESET');
     return {
-      phone: otpRes.phone,
+      resetToken: signPasswordResetToken(otpRes.phone, otpRes.expiresInSec),
       phoneMasked: maskPhoneNumber(otpRes.phone),
       expiresInSec: otpRes.expiresInSec,
       resendAfterSec: otpRes.resendAfterSec,
@@ -328,18 +342,42 @@ export class AuthService {
 
   async resetPassword(rawBody: unknown): Promise<{ reset: true }> {
     const dto = parseWithSchema(forgotPasswordResetSchema, rawBody);
-    const verified = await this.otpService.verifyOtp(dto.phone, dto.code, 'PASSWORD_RESET');
+    // Require CAPTCHA if caller submits raw phone without signed resetToken OR provides CAPTCHA fields
+    if (!dto.resetToken || dto.captchaToken || dto.captchaChallengeId) {
+      await this.captchaService.assertValid('FORGOT_PASSWORD', dto);
+    }
+
+    let targetPhone: string;
+    if (dto.resetToken) {
+      try {
+        targetPhone = verifyPasswordResetToken(dto.resetToken);
+      } catch {
+        throw new BadRequestException({
+          code: 'RESET_TOKEN_INVALID',
+          message: 'Password reset session expired; please request a new reset code',
+        });
+      }
+    } else if (dto.phone) {
+      targetPhone = dto.phone;
+    } else {
+      throw new BadRequestException({
+        code: 'RESET_IDENTIFIER_REQUIRED',
+        message: 'A valid password reset session or phone number is required',
+      });
+    }
+
+    const verified = await this.otpService.verifyOtp(targetPhone, dto.code, 'PASSWORD_RESET');
 
     const [user] = await socialDb
-      .select({ id: users.id })
+      .select({ id: users.id, status: users.status })
       .from(users)
       .where(eq(users.phone, verified.phone))
       .limit(1);
 
-    if (!user) {
+    if (!user || user.status !== 'ACTIVE') {
       throw new BadRequestException({
         code: 'USER_NOT_FOUND',
-        message: 'Account not found for this phone number',
+        message: 'Active account not found for this phone number',
       });
     }
 
@@ -353,9 +391,11 @@ export class AuthService {
       // Revoke all existing sessions after a password reset
       await tx
         .update(authSessions)
-        .set({ revokedAt: new Date() })
+        .set({ revokedAt: new Date(), revokedReason: 'PASSWORD_RESET' })
         .where(and(eq(authSessions.userId, user.id), isNull(authSessions.revokedAt)));
     });
+
+    await this.redis.revokeUserTokensBefore(user.id).catch(() => undefined);
 
     return { reset: true };
   }
@@ -373,10 +413,11 @@ export class AuthService {
       });
     }
 
+    // Match strictly by verified googleId (never auto-link by unverified email to block pre-reg takeover)
     const [existing] = await socialDb
       .select()
       .from(users)
-      .where(or(eq(users.googleId, identity.googleId), eq(users.email, identity.email)))
+      .where(eq(users.googleId, identity.googleId))
       .limit(1);
 
     if (existing) {
@@ -387,12 +428,9 @@ export class AuthService {
         });
       }
 
-      // Link googleId if user previously registered with the same verified email
-      if (!existing.googleId) {
-        await socialDb
-          .update(users)
-          .set({ googleId: identity.googleId, updatedAt: new Date() })
-          .where(eq(users.id, existing.id));
+      if (await this.securityService.isTwoFactorEnabled(existing.id)) {
+        const twoFactorChallenge = await this.securityService.createTwoFactorChallenge(existing.id);
+        return { isNewUser: false, twoFactorChallenge };
       }
 
       const auth = await this.createSessionResponse(existing, {
@@ -420,62 +458,66 @@ export class AuthService {
     const dto = parseWithSchema(refreshSchema, rawBody);
     const tokenHash = hashOpaqueToken(dto.refreshToken);
 
-    const [session] = await socialDb
-      .select()
-      .from(authSessions)
-      .where(eq(authSessions.refreshTokenHash, tokenHash))
-      .limit(1);
-
-    if (!session) {
-      throw new UnauthorizedException({
-        code: 'INVALID_REFRESH_TOKEN',
-        message: 'Refresh token is invalid',
-      });
-    }
-
-    if (session.revokedAt) {
-      await socialDb
-        .update(authSessions)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(authSessions.userId, session.userId), isNull(authSessions.revokedAt)));
-      throw new UnauthorizedException({
-        code: 'REFRESH_TOKEN_REUSED',
-        message: 'Refresh token reuse detected; all active sessions revoked',
-      });
-    }
-
-    if (session.expiresAt.getTime() <= Date.now()) {
-      throw new UnauthorizedException({
-        code: 'REFRESH_TOKEN_EXPIRED',
-        message: 'Refresh token has expired',
-      });
-    }
-
-    const [user] = await socialDb
-      .select()
-      .from(users)
-      .where(eq(users.id, session.userId))
-      .limit(1);
-
-    if (!user || user.status !== 'ACTIVE') {
-      throw new ForbiddenException({
-        code: 'ACCOUNT_RESTRICTED',
-        message: 'User account is not active',
-      });
-    }
-
     const nextRefreshToken = generateRefreshToken();
     const nextRefreshHash = hashOpaqueToken(nextRefreshToken);
     const nextExpiresAt = new Date(Date.now() + getRefreshTtlSec() * 1000);
 
-    await socialDb.transaction(async (tx) => {
-      await tx
+    const outcome = await socialDb.transaction(async (tx) => {
+      const [session] = await tx
+        .select()
+        .from(authSessions)
+        .where(eq(authSessions.refreshTokenHash, tokenHash))
+        .for('update')
+        .limit(1);
+
+      if (!session) {
+        return { kind: 'INVALID' as const };
+      }
+
+      if (session.revokedAt) {
+        if (
+          session.revokedReason === 'LOGOUT' ||
+          session.revokedReason === 'PASSWORD_RESET' ||
+          session.revokedReason === 'BANNED'
+        ) {
+          return { kind: 'REVOKED' as const };
+        }
+
+        // Rotation replay detected: revoke the entire token family (and all active sessions)
+        await tx
+          .update(authSessions)
+          .set({ revokedAt: new Date(), revokedReason: 'SECURITY_REUSE' })
+          .where(and(eq(authSessions.userId, session.userId), isNull(authSessions.revokedAt)));
+        return { kind: 'REUSED' as const, userId: session.userId };
+      }
+
+      if (session.expiresAt.getTime() <= Date.now()) {
+        return { kind: 'EXPIRED' as const };
+      }
+
+      const [user] = await tx
+        .select()
+        .from(users)
+        .where(eq(users.id, session.userId))
+        .limit(1);
+
+      if (!user || user.status !== 'ACTIVE') {
+        return { kind: 'RESTRICTED' as const };
+      }
+
+      const rotated = await tx
         .update(authSessions)
-        .set({ revokedAt: new Date() })
-        .where(eq(authSessions.id, session.id));
+        .set({ revokedAt: new Date(), revokedReason: 'ROTATED' })
+        .where(and(eq(authSessions.id, session.id), isNull(authSessions.revokedAt)))
+        .returning({ id: authSessions.id });
+
+      if (rotated.length === 0) {
+        return { kind: 'REUSED' as const, userId: session.userId };
+      }
 
       await tx.insert(authSessions).values({
         userId: user.id,
+        tokenFamilyId: session.tokenFamilyId,
         refreshTokenHash: nextRefreshHash,
         deviceId: session.deviceId,
         deviceName: session.deviceName,
@@ -484,9 +526,43 @@ export class AuthService {
         ipAddress: session.ipAddress,
         expiresAt: nextExpiresAt,
       });
+
+      return { kind: 'OK' as const, user };
     });
 
-    const signed = signAccessToken({ userId: user.id, username: user.username });
+    if (outcome.kind === 'INVALID') {
+      throw new UnauthorizedException({
+        code: 'INVALID_REFRESH_TOKEN',
+        message: 'Refresh token is invalid',
+      });
+    }
+    if (outcome.kind === 'REVOKED') {
+      throw new UnauthorizedException({
+        code: 'REFRESH_TOKEN_REVOKED',
+        message: 'Session was already signed out; please log in again',
+      });
+    }
+    if (outcome.kind === 'REUSED') {
+      await this.redis.revokeUserTokensBefore(outcome.userId).catch(() => undefined);
+      throw new UnauthorizedException({
+        code: 'REFRESH_TOKEN_REUSED',
+        message: 'Refresh token reuse detected; all active sessions revoked',
+      });
+    }
+    if (outcome.kind === 'EXPIRED') {
+      throw new UnauthorizedException({
+        code: 'REFRESH_TOKEN_EXPIRED',
+        message: 'Refresh token has expired',
+      });
+    }
+    if (outcome.kind === 'RESTRICTED') {
+      throw new ForbiddenException({
+        code: 'ACCOUNT_RESTRICTED',
+        message: 'User account is not active',
+      });
+    }
+
+    const signed = signAccessToken({ userId: outcome.user.id, username: outcome.user.username });
     return {
       tokens: {
         accessToken: signed.token,
@@ -494,7 +570,7 @@ export class AuthService {
         expiresInSec: signed.expiresInSec,
         tokenType: 'Bearer',
       },
-      user: toUserProfileDto(user),
+      user: toUserProfileDto(outcome.user, undefined, true),
     };
   }
 
@@ -505,8 +581,8 @@ export class AuthService {
       const tokenHash = hashOpaqueToken(dto.refreshToken);
       await socialDb
         .update(authSessions)
-        .set({ revokedAt: new Date() })
-        .where(eq(authSessions.refreshTokenHash, tokenHash));
+        .set({ revokedAt: new Date(), revokedReason: 'LOGOUT' })
+        .where(and(eq(authSessions.refreshTokenHash, tokenHash), isNull(authSessions.revokedAt)));
     }
 
     if (accessToken) {
@@ -540,6 +616,7 @@ export class AuthService {
 
     await socialDb.insert(authSessions).values({
       userId: user.id,
+      tokenFamilyId: randomUUID(),
       refreshTokenHash,
       deviceId: meta.deviceId ?? null,
       deviceName: meta.deviceName ?? null,
@@ -556,7 +633,7 @@ export class AuthService {
         expiresInSec: signed.expiresInSec,
         tokenType: 'Bearer',
       },
-      user: toUserProfileDto(user),
+      user: toUserProfileDto(user, undefined, true),
     };
   }
 }

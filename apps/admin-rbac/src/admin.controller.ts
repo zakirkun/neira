@@ -71,6 +71,17 @@ export class AdminRbacController {
     return this.ok(req.adminAccess!, req);
   }
 
+  @Post('auth/logout')
+  @HttpCode(200)
+  async logout(
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Req() req: AdminAuthenticatedRequest,
+  ): Promise<ApiResponse<{ loggedOut: true }>> {
+    const data = await this.authService.logout(req.adminJwt, { ipAddress: ip, userAgent });
+    return this.ok(data, req);
+  }
+
   // --- Dashboard Overview ---
 
   @RequireAdminPermission(PERMISSIONS.DASHBOARD_OVERVIEW_READ)
@@ -99,7 +110,7 @@ export class AdminRbacController {
     @Headers('user-agent') userAgent: string | undefined,
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<AdminStaffSummaryDto>> {
-    const data = await this.authService.createStaff(req.adminAccess!.admin.id, body, {
+    const data = await this.authService.createStaff(req.adminAccess!, body, {
       ipAddress: ip,
       userAgent,
     });
@@ -115,7 +126,7 @@ export class AdminRbacController {
     @Headers('user-agent') userAgent: string | undefined,
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<AdminStaffSummaryDto>> {
-    const data = await this.authService.assignStaffRoles(req.adminAccess!.admin.id, id, body, {
+    const data = await this.authService.assignStaffRoles(req.adminAccess!, id, body, {
       ipAddress: ip,
       userAgent,
     });
@@ -165,7 +176,7 @@ export class AdminRbacController {
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<RoleDetailDto>> {
     const data = await this.rbacService.updateRolePermissions(
-      req.adminAccess!.admin.id,
+      req.adminAccess!,
       id,
       body,
       { ipAddress: ip, userAgent },
@@ -249,9 +260,18 @@ export class AdminRbacController {
   async listReports(
     @Query('status') status: string | undefined,
     @Query('priority') priority: string | undefined,
+    @Query('limit') limit: string | undefined,
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<ModerationReportDto[]>> {
-    return this.ok(await this.moderationService.listReports({ status, priority }), req);
+    const parsedLimit = limit ? Number(limit) : undefined;
+    return this.ok(
+      await this.moderationService.listReports({
+        status,
+        priority,
+        limit: parsedLimit && Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+      }),
+      req,
+    );
   }
 
   @RequireAdminPermission(PERMISSIONS.MODERATION_REPORT_RESOLVE)
@@ -274,7 +294,7 @@ export class AdminRbacController {
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<ModerationActionDto>> {
     const data = await this.moderationService.resolveReport(
-      req.adminAccess!.admin.id,
+      req.adminAccess!,
       id,
       body,
       { ipAddress: ip, userAgent, correlationId: req.correlationId },
@@ -291,7 +311,7 @@ export class AdminRbacController {
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<ModerationActionDto>> {
     const data = await this.moderationService.applyDirectAction(
-      req.adminAccess!.admin.id,
+      req.adminAccess!,
       body,
       { ipAddress: ip, userAgent, correlationId: req.correlationId },
     );
@@ -342,6 +362,7 @@ export class AdminRbacController {
   async listAuditLogs(
     @Query('action') action: string | undefined,
     @Query('targetType') targetType: string | undefined,
+    @Query('adminUserId') adminUserId: string | undefined,
     @Query('limit') limit: string | undefined,
     @Req() req: AdminAuthenticatedRequest,
   ): Promise<ApiResponse<AuditLogDto[]>> {
@@ -349,9 +370,38 @@ export class AdminRbacController {
     const data = await this.auditService.list({
       action,
       targetType,
+      adminUserId,
       limit: Number.isFinite(parsedLimit) ? parsedLimit : 100,
     });
     return this.ok(data, req);
+  }
+
+  @Post('audit-logs/record')
+  @HttpCode(200)
+  async recordRelayedAudit(
+    @Body()
+    body: {
+      action?: string;
+      targetType?: string;
+      targetId?: string;
+      afterState?: Record<string, unknown>;
+    },
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Req() req: AdminAuthenticatedRequest,
+  ): Promise<ApiResponse<{ recorded: true }>> {
+    if (body?.action) {
+      await this.auditService.record({
+        adminUserId: req.adminAccess!.admin.id,
+        action: String(body.action).slice(0, 120),
+        targetType: body.targetType ? String(body.targetType).slice(0, 48) : undefined,
+        targetId: body.targetId ? String(body.targetId).slice(0, 128) : undefined,
+        afterState: body.afterState,
+        ipAddress: ip,
+        userAgent,
+      });
+    }
+    return this.ok({ recorded: true }, req);
   }
 
   @RequireAdminPermission(PERMISSIONS.AUDIT_LOG_READ)
@@ -361,8 +411,9 @@ export class AdminRbacController {
   async exportAuditLogsCsv(
     @Query('action') action: string | undefined,
     @Query('targetType') targetType: string | undefined,
+    @Query('adminUserId') adminUserId: string | undefined,
   ): Promise<string> {
-    return this.auditService.exportCsv({ action, targetType });
+    return this.auditService.exportCsv({ action, targetType, adminUserId });
   }
 
   private ok<T>(data: T, req: AdminAuthenticatedRequest): ApiResponse<T> {

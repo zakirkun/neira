@@ -26,6 +26,7 @@ COPY --from=builder /app/packages/contracts ./packages/contracts
 COPY --from=builder /app/packages/common ./packages/common
 COPY --from=builder /app/apps/admin-rbac/package.json ./apps/admin-rbac/
 COPY --from=builder /app/apps/admin-rbac/node_modules ./apps/admin-rbac/node_modules
+COPY --from=builder /app/apps/admin-rbac/drizzle ./apps/admin-rbac/drizzle
 COPY --from=builder /app/apps/admin-rbac/dist ./apps/admin-rbac/dist
 
 EXPOSE 3002

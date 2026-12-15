@@ -4,10 +4,12 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Response } from 'express';
 import { GatewayRedisService } from '../common/redis.service';
+import { GatewayMetricsService } from '../metrics/metrics.service';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 import {
   RATE_LIMIT_KEY,
@@ -22,6 +24,7 @@ export class RateLimitGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly redis: GatewayRedisService,
+    @Optional() private readonly metrics?: GatewayMetricsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -42,29 +45,40 @@ export class RateLimitGuard implements CanActivate {
     const res = http.getResponse<Response>();
 
     const actor = req.user?.sub ?? req.ip ?? 'anon';
+    const method = (req.method ?? 'GET').toUpperCase();
     const route = req.route?.path ?? req.path ?? 'global';
-    const key = `rl:${route}:${actor}`;
+    const key = `rl:${method}:${route}:${actor}`;
 
+    let count: number;
+    let ttlSec: number;
     try {
-      const { count, ttlSec } = await this.redis.incrementRateLimit(key, rule.windowSec);
-      const remaining = Math.max(0, rule.limit - count);
+      const result = await this.redis.incrementRateLimit(key, rule.windowSec);
+      count = result.count;
+      ttlSec = result.ttlSec;
+    } catch {
+      // Bounded in-memory fallback when Redis is unavailable so limits never fail completely open (`GW-08`)
+      const fallback =
+        typeof this.redis.incrementLocalFallbackRateLimit === 'function'
+          ? this.redis.incrementLocalFallbackRateLimit(key, rule.windowSec)
+          : { count: 1, ttlSec: rule.windowSec };
+      count = fallback.count;
+      ttlSec = fallback.ttlSec;
+    }
 
-      res.setHeader('X-RateLimit-Limit', String(rule.limit));
-      res.setHeader('X-RateLimit-Remaining', String(remaining));
+    const remaining = Math.max(0, rule.limit - count);
+    res.setHeader('X-RateLimit-Limit', String(rule.limit));
+    res.setHeader('X-RateLimit-Remaining', String(remaining));
 
-      if (count > rule.limit) {
-        res.setHeader('Retry-After', String(ttlSec));
-        throw new HttpException(
-          {
-            code: 'RATE_LIMITED',
-            message: `Too many requests; retry after ${ttlSec}s`,
-          },
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-    } catch (err) {
-      if (err instanceof HttpException) throw err;
-      // Fail open when Redis is temporarily unreachable
+    if (count > rule.limit) {
+      this.metrics?.recordRateLimitBlocked('api_global');
+      res.setHeader('Retry-After', String(ttlSec));
+      throw new HttpException(
+        {
+          code: 'RATE_LIMITED',
+          message: `Too many requests; retry after ${ttlSec}s`,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
     return true;

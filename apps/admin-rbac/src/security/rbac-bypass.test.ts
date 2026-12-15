@@ -103,6 +103,23 @@ test('RBAC bypass fuzzing rejects alg:none tokens, wrong-secret JWTs, and unauth
 
   // 4. Permitted curation endpoint succeeds
   assert.equal(await makeGuard(PERMISSIONS.CURATION_PLACE_WRITE).canActivate(makeCtx(token)), true);
+
+  // 5. Revoked (logged-out) admin token JTI is rejected with 401
+  const mockAuthRevoked = {
+    resolveAccessContext: async () => limitedAccess,
+    isTokenRevoked: async () => true,
+  } as unknown as AdminAuthService;
+  const guardWithRevocation = new AdminRbacGuard(
+    {
+      getAllAndOverride: (key: string) =>
+        key === ADMIN_PUBLIC_KEY ? false : PERMISSIONS.CURATION_PLACE_READ,
+    } as unknown as Reflector,
+    mockAuthRevoked,
+  );
+  await assert.rejects(
+    () => guardWithRevocation.canActivate(makeCtx(token)),
+    UnauthorizedException,
+  );
 });
 
 test('Audit CSV export neutralizes spreadsheet formula injection vectors', () => {

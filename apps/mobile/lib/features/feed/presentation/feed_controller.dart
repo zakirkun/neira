@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../engagement/data/engagement_repository.dart';
 import '../data/feed_repository.dart';
 import '../domain/video_feed_item.dart';
 
@@ -11,6 +12,8 @@ class FeedState {
     this.hasMore = false,
     this.isLoading = false,
     this.isLoadingMore = false,
+    this.hasLoadedOnce = false,
+    this.errorMessage,
   });
 
   final FeedTab activeTab;
@@ -19,6 +22,8 @@ class FeedState {
   final bool hasMore;
   final bool isLoading;
   final bool isLoadingMore;
+  final bool hasLoadedOnce;
+  final String? errorMessage;
 
   FeedState copyWith({
     FeedTab? activeTab,
@@ -28,6 +33,9 @@ class FeedState {
     bool? hasMore,
     bool? isLoading,
     bool? isLoadingMore,
+    bool? hasLoadedOnce,
+    String? errorMessage,
+    bool clearError = false,
   }) {
     return FeedState(
       activeTab: activeTab ?? this.activeTab,
@@ -36,75 +44,64 @@ class FeedState {
       hasMore: hasMore ?? this.hasMore,
       isLoading: isLoading ?? this.isLoading,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+      hasLoadedOnce: hasLoadedOnce ?? this.hasLoadedOnce,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
 }
 
-/// Sample Banda Neira showcase items displayed when the local backend has no
-/// published videos yet, keeping the playback shell interactive out of the box.
-const List<VideoFeedItem> kNeiraFallbackShowcaseItems = [
-  VideoFeedItem(
-    id: 'showcase-banda-1',
-    authorUsername: 'banda_stories',
-    authorDisplayName: 'Banda Neira Stories',
-    authorVerified: true,
-    caption: 'Golden hour drifting past Gunung Api and Fort Belgica #BandaNeira #Maluku',
-    soundTitle: 'Original Sound - @banda_stories',
-    placeName: 'Benteng Belgica',
-    placeRegion: 'Banda Neira, Maluku',
-    durationMs: 22000,
-    likesCount: 1420,
-    commentsCount: 84,
-    bookmarksCount: 312,
-    sharesCount: 95,
-  ),
-  VideoFeedItem(
-    id: 'showcase-banda-2',
-    authorUsername: 'spice_routes',
-    authorDisplayName: 'Nusantara Spice Routes',
-    authorVerified: true,
-    caption: 'Fresh nutmeg harvest in the morning mist across Pulau Rhun #NeiraTrails #SpiceIslands',
-    soundTitle: 'Tifa Maluku Acoustic',
-    placeName: 'Pulau Rhun',
-    placeRegion: 'Kepulauan Banda, ID',
-    durationMs: 18000,
-    likesCount: 980,
-    commentsCount: 41,
-    bookmarksCount: 205,
-    sharesCount: 62,
-  ),
-];
-
 class FeedController extends Notifier<FeedState> {
+  int _fetchGeneration = 0;
+
   @override
   FeedState build() {
     return const FeedState(
       activeTab: FeedTab.forYou,
-      items: kNeiraFallbackShowcaseItems,
+      items: [],
+      isLoading: false,
+      hasLoadedOnce: false,
     );
+  }
+
+  Future<void> ensureLoaded() async {
+    if (state.hasLoadedOnce || state.isLoading) return;
+    await refresh();
   }
 
   Future<void> switchTab(FeedTab tab) async {
     if (state.activeTab == tab && state.items.isNotEmpty) return;
-    state = state.copyWith(activeTab: tab, isLoading: true, clearCursor: true);
+    state = state.copyWith(
+      activeTab: tab,
+      items: const [],
+      isLoading: true,
+      clearCursor: true,
+      clearError: true,
+    );
     await refresh();
   }
 
   Future<void> refresh() async {
-    state = state.copyWith(isLoading: true);
+    final gen = ++_fetchGeneration;
+    final targetTab = state.activeTab;
+    state = state.copyWith(isLoading: true, clearError: true);
     try {
-      final page = await ref.read(feedRepositoryProvider).fetchFeed(tab: state.activeTab);
+      final page = await ref.read(feedRepositoryProvider).fetchFeed(tab: targetTab);
+      if (gen != _fetchGeneration) return;
       state = state.copyWith(
-        items: page.items.isNotEmpty ? page.items : kNeiraFallbackShowcaseItems,
+        items: page.items,
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         isLoading: false,
+        hasLoadedOnce: true,
+        clearError: true,
       );
-    } catch (_) {
+    } catch (e) {
+      if (gen != _fetchGeneration) return;
       state = state.copyWith(
-        items: state.items.isNotEmpty ? state.items : kNeiraFallbackShowcaseItems,
         isLoading: false,
         hasMore: false,
+        hasLoadedOnce: true,
+        errorMessage: _cleanError(e),
       );
     }
   }
@@ -113,42 +110,112 @@ class FeedController extends Notifier<FeedState> {
     if (!state.hasMore || state.isLoadingMore || state.nextCursor == null) return;
     if (currentIndex < state.items.length - 3) return;
 
+    final gen = _fetchGeneration;
     state = state.copyWith(isLoadingMore: true);
     try {
       final page = await ref.read(feedRepositoryProvider).fetchFeed(
             tab: state.activeTab,
             cursor: state.nextCursor,
           );
+      if (gen != _fetchGeneration) return;
+      final existingIds = state.items.map((e) => e.id).toSet();
+      final deduped = page.items.where((i) => !existingIds.contains(i.id)).toList();
       state = state.copyWith(
-        items: [...state.items, ...page.items],
+        items: [...state.items, ...deduped],
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         isLoadingMore: false,
       );
     } catch (_) {
+      if (gen != _fetchGeneration) return;
       state = state.copyWith(isLoadingMore: false);
     }
   }
 
-  void toggleOptimisticLike(String videoId, {bool forceLike = false}) {
-    final updated = state.items.map((item) {
-      if (item.id != videoId) return item;
-      if (forceLike && item.hasLiked) return item;
-      final nextLiked = forceLike ? true : !item.hasLiked;
-      final nextCount = (item.likesCount + (nextLiked ? 1 : -1)).clamp(0, 1 << 30);
-      return item.copyWith(hasLiked: nextLiked, likesCount: nextCount);
-    }).toList();
+  /// Optimistically toggles Like and persists to `POST/DELETE /videos/:id/like`,
+  /// rolling back state on server or network failure.
+  Future<bool> toggleLike(String videoId, {bool forceLike = false}) async {
+    final idx = state.items.indexWhere((e) => e.id == videoId);
+    if (idx < 0) return false;
+    final current = state.items[idx];
+    if (forceLike && current.hasLiked) return true;
+
+    final nextLiked = forceLike ? true : !current.hasLiked;
+    final nextCount = (current.likesCount + (nextLiked ? 1 : -1)).clamp(0, 1 << 30);
+
+    _replaceItem(videoId, current.copyWith(hasLiked: nextLiked, likesCount: nextCount));
+
+    try {
+      await ref
+          .read(engagementRepositoryProvider)
+          .toggleLike(videoId, like: nextLiked);
+      return true;
+    } catch (_) {
+      // Roll back optimistic mutation on API error
+      _replaceItem(videoId, current);
+      return false;
+    }
+  }
+
+  /// Optimistically toggles Bookmark and persists to `POST/DELETE /videos/:id/bookmark`,
+  /// rolling back state on failure.
+  Future<bool> toggleBookmark(String videoId) async {
+    final idx = state.items.indexWhere((e) => e.id == videoId);
+    if (idx < 0) return false;
+    final current = state.items[idx];
+
+    final nextSaved = !current.hasBookmarked;
+    final nextCount =
+        (current.bookmarksCount + (nextSaved ? 1 : -1)).clamp(0, 1 << 30);
+
+    _replaceItem(
+      videoId,
+      current.copyWith(hasBookmarked: nextSaved, bookmarksCount: nextCount),
+    );
+
+    try {
+      await ref
+          .read(engagementRepositoryProvider)
+          .toggleBookmark(videoId, bookmark: nextSaved);
+      return true;
+    } catch (_) {
+      _replaceItem(videoId, current);
+      return false;
+    }
+  }
+
+  Future<void> recordShare(String videoId) async {
+    final idx = state.items.indexWhere((e) => e.id == videoId);
+    if (idx >= 0) {
+      final current = state.items[idx];
+      _replaceItem(videoId, current.copyWith(sharesCount: current.sharesCount + 1));
+    }
+    try {
+      await ref.read(engagementRepositoryProvider).recordShare(videoId);
+    } catch (_) {
+      // Best-effort share counter sync
+    }
+  }
+
+  void incrementCommentCount(String videoId, {int delta = 1}) {
+    final idx = state.items.indexWhere((e) => e.id == videoId);
+    if (idx < 0) return;
+    final current = state.items[idx];
+    final next = (current.commentsCount + delta).clamp(0, 1 << 30);
+    _replaceItem(videoId, current.copyWith(commentsCount: next));
+  }
+
+  void _replaceItem(String videoId, VideoFeedItem replacement) {
+    final updated = [
+      for (final item in state.items)
+        if (item.id == videoId) replacement else item,
+    ];
     state = state.copyWith(items: updated);
   }
 
-  void toggleOptimisticBookmark(String videoId) {
-    final updated = state.items.map((item) {
-      if (item.id != videoId) return item;
-      final nextSaved = !item.hasBookmarked;
-      final nextCount = (item.bookmarksCount + (nextSaved ? 1 : -1)).clamp(0, 1 << 30);
-      return item.copyWith(hasBookmarked: nextSaved, bookmarksCount: nextCount);
-    }).toList();
-    state = state.copyWith(items: updated);
+  String _cleanError(Object err) {
+    final msg = err.toString();
+    return msg.startsWith('Exception: ') ? msg.substring(11) : msg;
   }
 }
 

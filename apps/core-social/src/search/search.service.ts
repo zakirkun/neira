@@ -2,14 +2,17 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import type {
   HashtagDto,
+  PlaceCategory,
+  PlaceDetailDto,
   SearchTabType,
   UnifiedSearchResultDto,
   VideoFeedItemDto,
 } from '@neira/contracts';
 import { socialDb } from '../db/client';
-import { hashtags, users, videoHashtags, videos } from '../db/schema';
+import { hashtags, places, users, videoHashtags, videos } from '../db/schema';
 import { toUserProfileDto } from '../auth/auth.service';
 import { RedisService } from '../common/redis.service';
+import { AccessControlService } from '../common/access-control.service';
 import { SoundsService } from '../sounds/sounds.service';
 import { VideosService } from '../videos/videos.service';
 
@@ -22,6 +25,7 @@ export class SearchService {
     private readonly videosService: VideosService,
     private readonly soundsService: SoundsService,
     private readonly redis: RedisService,
+    private readonly accessControl: AccessControlService,
   ) {}
 
   async search(params: {
@@ -34,14 +38,15 @@ export class SearchService {
     const limit = Math.min(Math.max(1, params.limit ?? 15), 40);
 
     if (!q) {
-      return { query: '', videos: [], users: [], sounds: [], hashtags: [] };
+      return { query: '', videos: [], users: [], sounds: [], hashtags: [], places: [] };
     }
 
     const pattern = `%${q}%`;
     const include = (tab: Exclude<SearchTabType, 'top'>) =>
       params.type === 'top' || params.type === tab;
+    const blockedIds = await this.accessControl.getBlockedUserIds(params.viewerId);
 
-    const [foundVideos, foundUsers, foundSounds, foundHashtags] = await Promise.all([
+    const [foundVideos, foundUsers, foundSounds, foundHashtags, foundPlaces] = await Promise.all([
       include('videos')
         ? socialDb
             .select({ id: videos.id })
@@ -76,7 +81,9 @@ export class SearchService {
             )
             .orderBy(desc(users.followersCount))
             .limit(limit)
-            .then((rows) => rows.map((u) => toUserProfileDto(u)))
+            .then((rows) =>
+              rows.filter((u) => !blockedIds.has(u.id)).map((u) => toUserProfileDto(u)),
+            )
         : Promise.resolve([]),
 
       include('sounds')
@@ -100,6 +107,34 @@ export class SearchService {
               })),
             )
         : Promise.resolve([]),
+
+      include('places')
+        ? socialDb
+            .select()
+            .from(places)
+            .where(or(ilike(places.name, pattern), ilike(places.region, pattern)))
+            .orderBy(desc(places.isFeatured), desc(places.videosCount))
+            .limit(limit)
+            .then((rows): PlaceDetailDto[] =>
+              rows.map((p) => ({
+                id: p.id,
+                slug: p.slug,
+                name: p.name,
+                region: p.region,
+                countryCode: p.countryCode,
+                category: p.category as PlaceCategory,
+                description: p.description,
+                coverUrl: p.coverUrl,
+                coverThumbhash: p.coverThumbhash,
+                latitude: p.latitude,
+                longitude: p.longitude,
+                isVerified: p.isVerified,
+                isFeatured: p.isFeatured,
+                videosCount: p.videosCount,
+                createdAt: p.createdAt.toISOString(),
+              })),
+            )
+        : Promise.resolve([]),
     ]);
 
     return {
@@ -108,6 +143,7 @@ export class SearchService {
       users: foundUsers,
       sounds: foundSounds,
       hashtags: foundHashtags,
+      places: foundPlaces,
     };
   }
 

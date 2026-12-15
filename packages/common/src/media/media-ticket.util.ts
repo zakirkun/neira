@@ -1,6 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { resolveRequiredSecret } from '../security/secret-config.util';
 
 export interface MediaUploadTicketPayload {
+  jti: string;
   videoId: string;
   authorId: string;
   rawObjectKey: string;
@@ -10,20 +12,21 @@ export interface MediaUploadTicketPayload {
 }
 
 export function getMediaProxySigningSecret(): string {
-  return (
-    process.env.MEDIA_PROXY_SIGNING_SECRET ??
-    process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_media_proxy_secret_replace_in_production_32chars'
-  );
+  return resolveRequiredSecret(['MEDIA_PROXY_SIGNING_SECRET'], {
+    devFallback: 'dev_neira_media_proxy_secret_replace_in_production_32chars',
+    minLength: 32,
+    label: 'MEDIA_PROXY_SIGNING_SECRET',
+  });
 }
 
 export function signMediaUploadTicket(
-  payload: Omit<MediaUploadTicketPayload, 'exp'>,
+  payload: Omit<MediaUploadTicketPayload, 'exp' | 'jti'> & { jti?: string },
   expiresInSec = 600,
   secret = getMediaProxySigningSecret(),
 ): string {
   const fullPayload: MediaUploadTicketPayload = {
     ...payload,
+    jti: payload.jti ?? `mut_${randomUUID().replace(/-/g, '')}`,
     exp: Math.floor(Date.now() / 1000) + expiresInSec,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
@@ -54,7 +57,14 @@ export function verifyMediaUploadTicket(
     Buffer.from(encoded, 'base64url').toString('utf8'),
   ) as MediaUploadTicketPayload;
 
-  if (!parsed.videoId || !parsed.authorId || !parsed.rawObjectKey || typeof parsed.exp !== 'number') {
+  if (
+    !parsed.jti ||
+    typeof parsed.jti !== 'string' ||
+    !parsed.videoId ||
+    !parsed.authorId ||
+    !parsed.rawObjectKey ||
+    typeof parsed.exp !== 'number'
+  ) {
     throw new Error('MALFORMED_TICKET_PAYLOAD');
   }
   if (parsed.exp <= nowSec) {

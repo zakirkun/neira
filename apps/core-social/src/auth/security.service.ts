@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -25,6 +25,7 @@ import {
   buildOtpAuthUri,
   decryptTotpSecret,
   encryptTotpSecret,
+  findMatchingTotpStep,
   generateBackupCodes,
   generateTotpSecret,
   hashBackupCode,
@@ -32,9 +33,11 @@ import {
 } from './totp.util';
 import {
   assertValidEcPublicKeySpki,
+  isValidSignCountProgression,
   parseAndVerifyClientData,
   parseAuthenticatorData,
   verifyPasskeyAssertionSignature,
+  verifyRpIdHash,
 } from './passkey.util';
 import {
   parseWithSchema,
@@ -47,6 +50,8 @@ import {
 
 const WEBAUTHN_TTL_SEC = 300;
 const TWO_FACTOR_LOGIN_TTL_SEC = 300;
+const TWO_FACTOR_MAX_ATTEMPTS = 5;
+const TOTP_REPLAY_WINDOW_SEC = 90;
 
 function toPasskeySummary(row: typeof userPasskeys.$inferSelect): PasskeySummaryDto {
   return {
@@ -63,6 +68,10 @@ function toPasskeySummary(row: typeof userPasskeys.$inferSelect): PasskeySummary
 export class SecurityService {
   private readonly rpId = process.env.WEBAUTHN_RP_ID ?? 'neira.app';
   private readonly rpName = process.env.WEBAUTHN_RP_NAME ?? 'Neira';
+  private readonly allowedOrigins = (process.env.WEBAUTHN_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   constructor(private readonly redis: RedisService) {}
 
@@ -103,6 +112,19 @@ export class SecurityService {
       .limit(1);
     if (!user) {
       throw new NotFoundException({ code: 'USER_NOT_FOUND', message: 'User not found' });
+    }
+
+    const [existingTwoFa] = await socialDb
+      .select({ isEnabled: userTwoFactor.isEnabled })
+      .from(userTwoFactor)
+      .where(eq(userTwoFactor.userId, userId))
+      .limit(1);
+
+    if (existingTwoFa?.isEnabled) {
+      throw new ConflictException({
+        code: 'TOTP_ALREADY_ENABLED',
+        message: 'Two-factor authentication is already enabled. Disable it first to reconfigure.',
+      });
     }
 
     const secret = generateTotpSecret();
@@ -224,14 +246,8 @@ export class SecurityService {
     const challengeToken = randomBytes(24).toString('base64url');
     await this.redis.set(`2fa:login:${challengeToken}`, userId, TWO_FACTOR_LOGIN_TTL_SEC);
 
-    const passkeys = await socialDb
-      .select({ id: userPasskeys.id })
-      .from(userPasskeys)
-      .where(eq(userPasskeys.userId, userId))
-      .limit(1);
-
+    // Advertise strictly the methods accepted by POST /auth/2fa/verify-login
     const availableMethods: Array<'TOTP' | 'BACKUP_CODE' | 'PASSKEY'> = ['TOTP', 'BACKUP_CODE'];
-    if (passkeys.length > 0) availableMethods.push('PASSKEY');
 
     return {
       requiresTwoFactor: true,
@@ -243,6 +259,7 @@ export class SecurityService {
 
   async verifyTwoFactorChallenge(twoFactorChallengeToken: string, code: string): Promise<string> {
     const key = `2fa:login:${twoFactorChallengeToken}`;
+    const attemptsKey = `2fa:login:attempts:${twoFactorChallengeToken}`;
     const userId = await this.redis.get(key);
     if (!userId) {
       throw new UnauthorizedException({
@@ -253,13 +270,24 @@ export class SecurityService {
 
     const valid = await this.verifyUserTotpOrBackupCode(userId, code);
     if (!valid) {
+      const attempts =
+        typeof this.redis.incrWithTtl === 'function'
+          ? await this.redis.incrWithTtl(attemptsKey, TWO_FACTOR_LOGIN_TTL_SEC)
+          : 1;
+      if (attempts >= TWO_FACTOR_MAX_ATTEMPTS) {
+        await Promise.all([this.redis.del(key), this.redis.del(attemptsKey)]);
+        throw new UnauthorizedException({
+          code: 'TWO_FACTOR_MAX_ATTEMPTS',
+          message: 'Too many invalid two-factor attempts; please sign in again',
+        });
+      }
       throw new UnauthorizedException({
         code: 'TOTP_CODE_INVALID',
-        message: 'Invalid authenticator or backup recovery code',
+        message: `Invalid authenticator or backup recovery code (${TWO_FACTOR_MAX_ATTEMPTS - attempts} attempts remaining)`,
       });
     }
 
-    await this.redis.del(key);
+    await Promise.all([this.redis.del(key), this.redis.del(attemptsKey)]);
     return userId;
   }
 
@@ -273,24 +301,55 @@ export class SecurityService {
     if (!row || !row.isEnabled) return false;
 
     const secret = decryptTotpSecret(row.totpSecretEncrypted);
-    if (verifyTotpCode(secret, code)) {
+    const matchedStep = findMatchingTotpStep(secret, code);
+    if (matchedStep !== null) {
+      const replayKey = `2fa:totp:used:${userId}:${matchedStep}`;
+      const claimed =
+        typeof this.redis.setNx === 'function'
+          ? await this.redis.setNx(replayKey, '1', TOTP_REPLAY_WINDOW_SEC)
+          : true;
+      if (!claimed) {
+        return false;
+      }
       return true;
     }
 
-    // Fallback: single-use backup recovery code
-    const candidateHash = hashBackupCode(code);
-    const existingHashes = row.backupCodesHashes ?? [];
-    const idx = existingHashes.indexOf(candidateHash);
-    if (idx >= 0) {
-      const remaining = [...existingHashes.slice(0, idx), ...existingHashes.slice(idx + 1)];
-      await socialDb
+    // Fallback: single-use backup recovery code under row-level FOR UPDATE lock + constant-time match
+    const candidateHashBuf = Buffer.from(hashBackupCode(code), 'utf8');
+    return socialDb.transaction(async (tx) => {
+      const [locked] = await tx
+        .select()
+        .from(userTwoFactor)
+        .where(eq(userTwoFactor.userId, userId))
+        .for('update')
+        .limit(1);
+
+      if (!locked || !locked.isEnabled) return false;
+
+      const existingHashes = locked.backupCodesHashes ?? [];
+      let matchedIndex = -1;
+      for (let i = 0; i < existingHashes.length; i++) {
+        const storedBuf = Buffer.from(existingHashes[i], 'utf8');
+        if (
+          storedBuf.length === candidateHashBuf.length &&
+          timingSafeEqual(storedBuf, candidateHashBuf)
+        ) {
+          matchedIndex = i;
+        }
+      }
+
+      if (matchedIndex < 0) return false;
+
+      const remaining = [
+        ...existingHashes.slice(0, matchedIndex),
+        ...existingHashes.slice(matchedIndex + 1),
+      ];
+      await tx
         .update(userTwoFactor)
         .set({ backupCodesHashes: remaining, updatedAt: new Date() })
         .where(eq(userTwoFactor.userId, userId));
       return true;
-    }
-
-    return false;
+    });
   }
 
   // =========================================================================
@@ -336,7 +395,7 @@ export class SecurityService {
   async verifyPasskeyRegister(userId: string, rawBody: unknown): Promise<PasskeySummaryDto> {
     const dto = parseWithSchema(passkeyRegisterVerifySchema, rawBody);
     const key = `webauthn:reg:${userId}`;
-    const expectedChallenge = await this.redis.get(key);
+    const expectedChallenge = await this.redis.getDel(key);
     if (!expectedChallenge) {
       throw new BadRequestException({
         code: 'PASSKEY_CHALLENGE_EXPIRED',
@@ -346,7 +405,10 @@ export class SecurityService {
 
     let coseAlg = -7;
     try {
-      parseAndVerifyClientData(dto.clientDataJsonBase64, 'webauthn.create', expectedChallenge);
+      parseAndVerifyClientData(dto.clientDataJsonBase64, 'webauthn.create', expectedChallenge, {
+        expectedRpId: this.rpId,
+        allowedOrigins: this.allowedOrigins,
+      });
       coseAlg = assertValidEcPublicKeySpki(dto.publicKeySpkiBase64);
     } catch (err) {
       throw new BadRequestException({
@@ -354,8 +416,6 @@ export class SecurityService {
         message: err instanceof Error ? err.message : 'Invalid passkey credential',
       });
     }
-
-    await this.redis.del(key);
 
     const existing = await socialDb
       .select({ id: userPasskeys.id })
@@ -435,14 +495,13 @@ export class SecurityService {
   async verifyPasskeyLogin(rawBody: unknown): Promise<typeof users.$inferSelect> {
     const dto = parseWithSchema(passkeyLoginVerifySchema, rawBody);
     const key = `webauthn:login:${dto.challengeId}`;
-    const expectedChallenge = await this.redis.get(key);
+    const expectedChallenge = await this.redis.getDel(key);
     if (!expectedChallenge) {
       throw new UnauthorizedException({
         code: 'PASSKEY_CHALLENGE_EXPIRED',
         message: 'Passkey sign-in challenge expired; please try again',
       });
     }
-    await this.redis.del(key);
 
     const [passkey] = await socialDb
       .select()
@@ -459,7 +518,10 @@ export class SecurityService {
 
     let authData;
     try {
-      parseAndVerifyClientData(dto.clientDataJsonBase64, 'webauthn.get', expectedChallenge);
+      parseAndVerifyClientData(dto.clientDataJsonBase64, 'webauthn.get', expectedChallenge, {
+        expectedRpId: this.rpId,
+        allowedOrigins: this.allowedOrigins,
+      });
       authData = parseAuthenticatorData(dto.authenticatorDataBase64);
     } catch (err) {
       throw new UnauthorizedException({
@@ -468,15 +530,22 @@ export class SecurityService {
       });
     }
 
-    if (!authData.userPresent) {
+    if (!verifyRpIdHash(authData.rpIdHash, this.rpId)) {
       throw new UnauthorizedException({
-        code: 'PASSKEY_USER_NOT_PRESENT',
-        message: 'Passkey assertion requires user presence verification',
+        code: 'PASSKEY_RP_ID_MISMATCH',
+        message: 'Passkey relying party identifier mismatch',
       });
     }
 
-    // Anti-cloning signCount monotonicity check (when authenticator supports counters > 0)
-    if (passkey.counter > 0 && authData.signCount > 0 && authData.signCount <= passkey.counter) {
+    if (!authData.userPresent || !authData.userVerified) {
+      throw new UnauthorizedException({
+        code: 'PASSKEY_USER_NOT_VERIFIED',
+        message: 'Passkey assertion requires user presence and verification',
+      });
+    }
+
+    // WebAuthn Level 2 §7.2 anti-cloning signCount monotonicity check
+    if (!isValidSignCountProgression(passkey.counter, authData.signCount)) {
       throw new UnauthorizedException({
         code: 'PASSKEY_COUNTER_REPLAY',
         message: 'Passkey counter anomaly detected; authentication blocked',

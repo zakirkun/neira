@@ -35,11 +35,7 @@ export class AuthGatewayController {
   ): Promise<ApiResponse<ClientBootTokenResponseDto>> {
     const rawUa = req.headers['user-agent'];
     const userAgent = Array.isArray(rawUa) ? rawUa[0] : rawUa;
-    const rawForwarded = req.headers['x-forwarded-for'];
-    const forwardedIp = Array.isArray(rawForwarded)
-      ? rawForwarded[0]
-      : rawForwarded?.split(',')[0]?.trim();
-    const ipAddress = forwardedIp || req.ip || 'unknown';
+    const ipAddress = req.ip || 'unknown';
 
     const data = await this.deviceTokens.issueDeviceToken(body, {
       userAgent,

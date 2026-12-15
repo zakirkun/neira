@@ -68,4 +68,22 @@ void main() {
     );
     expect(verified, isTrue);
   });
+
+  test('PasskeyCryptoService defers local key persistence until commitCredential and removes key on delete', () async {
+    final store = InMemoryPasskeyKeyStore();
+    final service = PasskeyCryptoService(keyStore: store);
+
+    final pending = await service.prepareCredential(
+      challenge: 'pending-challenge',
+      rpId: 'neira.app',
+    );
+    // Not committed yet — local store must remain empty if server verify fails
+    expect(await service.hasLocalPasskey(), isFalse);
+
+    await service.commitCredential(pending.record);
+    expect(await service.hasLocalPasskey(), isTrue);
+
+    await service.deleteLocalCredential(pending.payload.credentialId);
+    expect(await service.hasLocalPasskey(), isFalse);
+  });
 }

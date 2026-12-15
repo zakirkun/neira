@@ -13,7 +13,7 @@ import {
   type PermissionCode,
 } from '@neira/contracts';
 import type { RequestWithCorrelation } from '@neira/common';
-import { verifyAdminToken } from '../common/admin-security.util';
+import { verifyAdminToken, type AdminJwtPayload } from '../common/admin-security.util';
 import { AdminAuthService } from './admin-auth.service';
 
 export const ADMIN_PUBLIC_KEY = 'neira:adminPublic';
@@ -25,6 +25,7 @@ export const RequireAdminPermission = (permission: PermissionCode) =>
 
 export interface AdminAuthenticatedRequest extends RequestWithCorrelation {
   adminAccess?: AdminAccessContext;
+  adminJwt?: AdminJwtPayload;
 }
 
 export function extractAdminToken(headers: Record<string, string | string[] | undefined>): string | null {
@@ -72,8 +73,19 @@ export class AdminRbacGuard implements CanActivate {
       });
     }
 
+    if (payload.jti && typeof this.authService.isTokenRevoked === 'function') {
+      const revoked = await this.authService.isTokenRevoked(payload.jti);
+      if (revoked) {
+        throw new UnauthorizedException({
+          code: 'ADMIN_TOKEN_REVOKED',
+          message: 'Admin session has been logged out or revoked',
+        });
+      }
+    }
+
     const access = await this.authService.resolveAccessContext(payload.sub);
     req.adminAccess = access;
+    req.adminJwt = payload;
 
     const requiredPermission = this.reflector.getAllAndOverride<PermissionCode | undefined>(
       ADMIN_REQUIRED_PERMISSION_KEY,

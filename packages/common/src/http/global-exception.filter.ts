@@ -58,6 +58,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       },
     };
 
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+
     res.status(status).json(body);
   }
 }

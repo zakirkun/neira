@@ -6,13 +6,14 @@ import {
 } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
-import type {
-  DmConversationDto,
-  DmMessageDto,
-  DmMessageType,
-  DmPrivacy,
-  DmSharedVideoSnapshotDto,
-  SendDmMessageResponseDto,
+import {
+  ROUTING_KEYS,
+  type DmConversationDto,
+  type DmMessageDto,
+  type DmMessageType,
+  type DmPrivacy,
+  type DmSharedVideoSnapshotDto,
+  type SendDmMessageResponseDto,
 } from '@neira/contracts';
 import { socialDb } from '../db/client';
 import {
@@ -25,25 +26,52 @@ import {
   videos,
 } from '../db/schema';
 import { parseWithSchema } from '../auth/auth.validation';
+import { AccessControlService } from '../common/access-control.service';
+import { RedisService } from '../common/redis.service';
+import { RabbitMqService } from '../common/rabbitmq.service';
 import { buildCanonicalPairKey, evaluateDmPrivacyPolicy } from './dm-policy.util';
 
 const openConversationSchema = z.object({
   recipientId: z.string().uuid(),
 });
 
+// Disallow client-originated SYSTEM messages (`CS-20`)
 const sendMessageSchema = z
   .object({
     clientMsgId: z.string().max(128).optional(),
     conversationId: z.string().uuid().optional(),
     recipientId: z.string().uuid().optional(),
-    msgType: z.enum(['TEXT', 'VIDEO_SHARE', 'IMAGE', 'SYSTEM']).default('TEXT'),
+    msgType: z.enum(['TEXT', 'VIDEO_SHARE', 'IMAGE']).default('TEXT'),
     body: z.string().max(4000).optional(),
     sharedVideoId: z.string().uuid().optional(),
-    mediaUrl: z.string().url().max(1000).optional(),
+    mediaUrl: z.string().max(1000).optional(),
   })
   .refine((d) => Boolean(d.conversationId || d.recipientId), {
     message: 'Either conversationId or recipientId is required',
   });
+
+export function isTrustedDmMediaUrl(mediaUrl: string): boolean {
+  const trimmed = mediaUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/assets/dm/') && !trimmed.includes('..')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const mediaBase = (process.env.MINIO_PUBLIC_MEDIA_BASE_URL ?? 'http://localhost:8080').replace(
+      /\/$/,
+      '',
+    );
+    const allowedOrigin = new URL(mediaBase).origin;
+    return (
+      parsed.origin === allowedOrigin &&
+      parsed.pathname.startsWith('/assets/dm/') &&
+      !parsed.pathname.includes('..')
+    );
+  } catch {
+    return false;
+  }
+}
 
 const readReceiptSchema = z.object({
   lastReadMessageId: z.string().uuid(),
@@ -59,6 +87,11 @@ const dmSettingsSchema = z.object({
 
 @Injectable()
 export class DmService {
+  constructor(
+    private readonly redis: RedisService,
+    private readonly rabbitmq: RabbitMqService,
+    private readonly accessControl: AccessControlService,
+  ) {}
   async listConversations(
     userId: string,
     requestsOnly = false,
@@ -153,22 +186,37 @@ export class DmService {
     userId: string,
     conversationId: string,
   ): Promise<{ conversationId: string; accepted: true }> {
-    await socialDb.transaction(async (tx) => {
-      await tx
+    const updated = await socialDb.transaction(async (tx) => {
+      const rows = await tx
         .update(conversationParticipants)
         .set({ isAccepted: true })
         .where(
           and(
             eq(conversationParticipants.conversationId, conversationId),
             eq(conversationParticipants.userId, userId),
+            eq(conversationParticipants.isAccepted, false),
           ),
-        );
+        )
+        .returning({ userId: conversationParticipants.userId });
+
+      if (rows.length === 0) {
+        return false;
+      }
 
       await tx
         .update(conversations)
         .set({ isRequest: false })
         .where(eq(conversations.id, conversationId));
+
+      return true;
     });
+
+    if (!updated) {
+      throw new ForbiddenException({
+        code: 'DM_REQUEST_ACCEPT_FORBIDDEN',
+        message: 'Only the pending recipient of a message request can accept it',
+      });
+    }
 
     return { conversationId, accepted: true };
   }
@@ -200,11 +248,32 @@ export class DmService {
     if (dto.msgType === 'TEXT' && (!dto.body || dto.body.trim().length === 0)) {
       throw new BadRequestException({ code: 'EMPTY_MESSAGE', message: 'Message body is required' });
     }
-    if (dto.msgType === 'VIDEO_SHARE' && !dto.sharedVideoId) {
-      throw new BadRequestException({
-        code: 'SHARED_VIDEO_REQUIRED',
-        message: 'sharedVideoId is required for VIDEO_SHARE messages',
-      });
+    if (dto.msgType === 'VIDEO_SHARE') {
+      if (!dto.sharedVideoId) {
+        throw new BadRequestException({
+          code: 'SHARED_VIDEO_REQUIRED',
+          message: 'sharedVideoId is required for VIDEO_SHARE messages',
+        });
+      }
+      const sharedVideo = await this.accessControl.assertVideoAccessible(
+        dto.sharedVideoId,
+        senderId,
+        { requirePublished: true },
+      );
+      if (sharedVideo.visibility !== 'PUBLIC') {
+        throw new ForbiddenException({
+          code: 'VIDEO_NOT_SHAREABLE',
+          message: 'Only public published videos can be shared in direct messages',
+        });
+      }
+    }
+    if (dto.msgType === 'IMAGE') {
+      if (!dto.mediaUrl || !isTrustedDmMediaUrl(dto.mediaUrl)) {
+        throw new BadRequestException({
+          code: 'INVALID_DM_MEDIA_URL',
+          message: 'IMAGE messages must reference a trusted Neira /assets/dm/ asset URL',
+        });
+      }
     }
 
     let conversationId = dto.conversationId;
@@ -236,6 +305,24 @@ export class DmService {
       }
       recipientId = peerRow.userId;
 
+      const [recipient] = await socialDb
+        .select({ status: users.status, dmPrivacy: users.dmPrivacy })
+        .from(users)
+        .where(eq(users.id, recipientId))
+        .limit(1);
+      if (!recipient || recipient.status !== 'ACTIVE') {
+        throw new ForbiddenException({
+          code: 'RECIPIENT_UNAVAILABLE',
+          message: 'Recipient account is no longer active',
+        });
+      }
+      if (recipient.dmPrivacy === 'NONE') {
+        throw new ForbiddenException({
+          code: 'DM_DISABLED',
+          message: 'This user has disabled direct messages',
+        });
+      }
+
       const blocked = await this.checkBlockedEitherWay(senderId, recipientId);
       if (blocked) {
         throw new ForbiddenException({
@@ -253,8 +340,8 @@ export class DmService {
           senderId,
           msgType: dto.msgType,
           body: dto.body?.trim() ?? null,
-          sharedVideoId: dto.sharedVideoId ?? null,
-          mediaUrl: dto.mediaUrl ?? null,
+          sharedVideoId: dto.msgType === 'VIDEO_SHARE' ? (dto.sharedVideoId ?? null) : null,
+          mediaUrl: dto.msgType === 'IMAGE' ? (dto.mediaUrl?.trim() ?? null) : null,
           reactions: {},
         })
         .returning();
@@ -271,11 +358,43 @@ export class DmService {
     });
 
     const [hydrated] = await this.hydrateMessageRows([created]);
+    const finalMessage: DmMessageDto = {
+      ...hydrated,
+      ...(dto.clientMsgId ? { clientMsgId: dto.clientMsgId } : {}),
+    };
+
+    // Real-time fanout to online peer via Redis Pub/Sub -> Gateway Socket.IO (`CS-12`)
+    await this.redis
+      .publishWsFanout({
+        targetUserId: recipientId!,
+        event: 'dm:message',
+        data: { message: finalMessage, isRequest },
+      })
+      .catch(() => undefined);
+
+    // If recipient is offline, publish `dm.message.offline` for notification & push dispatch
+    const recipientOnline = await this.redis.isUserOnline(recipientId!);
+    if (!recipientOnline) {
+      const previewText =
+        dto.msgType === 'IMAGE'
+          ? 'Sent an image'
+          : dto.msgType === 'VIDEO_SHARE'
+            ? 'Shared a video'
+            : (dto.body?.trim() ?? 'New message').slice(0, 140);
+      await this.rabbitmq
+        .publish(ROUTING_KEYS.DM_MESSAGE_OFFLINE, {
+          messageId: finalMessage.id,
+          conversationId,
+          senderId,
+          recipientId: recipientId!,
+          msgType: dto.msgType,
+          previewText,
+        })
+        .catch(() => undefined);
+    }
+
     return {
-      message: {
-        ...hydrated,
-        ...(dto.clientMsgId ? { clientMsgId: dto.clientMsgId } : {}),
-      },
+      message: finalMessage,
       recipientId: recipientId!,
       isRequest,
     };
@@ -310,6 +429,20 @@ export class DmService {
       )
       .limit(1);
 
+    if (peer?.userId) {
+      await this.redis
+        .publishWsFanout({
+          targetUserId: peer.userId,
+          event: 'dm:read',
+          data: {
+            conversationId,
+            readerId: userId,
+            lastReadMessageId: dto.lastReadMessageId,
+          },
+        })
+        .catch(() => undefined);
+    }
+
     return {
       conversationId,
       lastReadMessageId: dto.lastReadMessageId,
@@ -334,17 +467,50 @@ export class DmService {
     }
     await this.assertParticipant(userId, msg.conversationId);
 
-    const nextReactions = { ...(msg.reactions ?? {}) };
-    if (nextReactions[userId] === dto.emoji) {
-      delete nextReactions[userId];
-    } else {
-      nextReactions[userId] = dto.emoji;
-    }
+    const nextReactions = await socialDb.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ reactions: messages.reactions })
+        .from(messages)
+        .where(eq(messages.id, messageId))
+        .for('update')
+        .limit(1);
 
-    await socialDb
-      .update(messages)
-      .set({ reactions: nextReactions })
-      .where(eq(messages.id, messageId));
+      const updated = { ...(locked?.reactions ?? {}) };
+      if (updated[userId] === dto.emoji) {
+        delete updated[userId];
+      } else {
+        updated[userId] = dto.emoji;
+      }
+
+      await tx.update(messages).set({ reactions: updated }).where(eq(messages.id, messageId));
+      return updated;
+    });
+
+    const [peer] = await socialDb
+      .select({ userId: conversationParticipants.userId })
+      .from(conversationParticipants)
+      .where(
+        and(
+          eq(conversationParticipants.conversationId, msg.conversationId),
+          ne(conversationParticipants.userId, userId),
+        ),
+      )
+      .limit(1);
+
+    if (peer?.userId) {
+      await this.redis
+        .publishWsFanout({
+          targetUserId: peer.userId,
+          event: 'dm:reaction',
+          data: {
+            conversationId: msg.conversationId,
+            messageId,
+            userId,
+            reactions: nextReactions,
+          },
+        })
+        .catch(() => undefined);
+    }
 
     return { messageId, reactions: nextReactions };
   }
@@ -414,25 +580,41 @@ export class DmService {
       return { conversationId: existing.id, isRequest: existing.isRequest };
     }
 
-    const [created] = await socialDb.transaction(async (tx) => {
-      const inserted = await tx
-        .insert(conversations)
-        .values({ pairKey, isRequest: policy.isRequest })
-        .returning();
+    try {
+      const [created] = await socialDb.transaction(async (tx) => {
+        const inserted = await tx
+          .insert(conversations)
+          .values({ pairKey, isRequest: policy.isRequest })
+          .returning();
 
-      await tx.insert(conversationParticipants).values([
-        { conversationId: inserted[0].id, userId: senderId, isAccepted: true },
-        {
-          conversationId: inserted[0].id,
-          userId: recipientId,
-          isAccepted: !policy.isRequest,
-        },
-      ]);
+        await tx.insert(conversationParticipants).values([
+          { conversationId: inserted[0].id, userId: senderId, isAccepted: true },
+          {
+            conversationId: inserted[0].id,
+            userId: recipientId,
+            isAccepted: !policy.isRequest,
+          },
+        ]);
 
-      return inserted;
-    });
+        return inserted;
+      });
 
-    return { conversationId: created.id, isRequest: policy.isRequest };
+      return { conversationId: created.id, isRequest: policy.isRequest };
+    } catch (err) {
+      const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ??
+        (err as { cause?: { code?: string } })?.cause?.code;
+      if (pgCode === '23505') {
+        const [raced] = await socialDb
+          .select()
+          .from(conversations)
+          .where(eq(conversations.pairKey, pairKey))
+          .limit(1);
+        if (raced) {
+          return { conversationId: raced.id, isRequest: raced.isRequest };
+        }
+      }
+      throw err;
+    }
   }
 
   private async assertParticipant(userId: string, conversationId: string): Promise<void> {

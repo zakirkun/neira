@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -8,7 +8,14 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
-import { createServiceLogger, maskPhoneNumber, normalizePhoneToE164 } from '@neira/common';
+import {
+  INTERNAL_SERVICE_KEY_HEADER,
+  createServiceLogger,
+  maskPhoneNumber,
+  normalizePhoneToE164,
+  resolveInternalServiceKey,
+  resolveRequiredSecret,
+} from '@neira/common';
 import type { RequestOtpResponseDto, VerifyOtpResponseDto } from '@neira/contracts';
 import { socialDb } from '../db/client';
 import { users } from '../db/schema';
@@ -17,6 +24,7 @@ import { RedisService } from '../common/redis.service';
 export type OtpPurpose = 'REGISTER' | 'PHONE_VERIFY' | 'PASSWORD_RESET';
 
 export interface OtpVerificationTokenPayload {
+  jti: string;
   phone: string;
   purpose: OtpPurpose;
   verified: true;
@@ -34,11 +42,59 @@ const OTP_MAX_VERIFY_ATTEMPTS = 5;
 const OTP_TOKEN_TTL_SEC = 900; // 15 minutes to complete registration wizard
 
 function getOtpSigningSecret(): string {
-  return (
-    process.env.OTP_SIGNING_SECRET ??
-    process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_otp_secret_replace_in_production_32chars'
-  );
+  return resolveRequiredSecret(['OTP_SIGNING_SECRET'], {
+    devFallback: 'dev_neira_otp_secret_replace_in_production_32chars',
+    minLength: 32,
+    label: 'OTP_SIGNING_SECRET',
+  });
+}
+
+export function signPasswordResetToken(
+  phone: string,
+  expiresInSec = OTP_TTL_SEC,
+  secret = getOtpSigningSecret(),
+): string {
+  const payload = {
+    phone,
+    purpose: 'PASSWORD_RESET_SESSION',
+    exp: Math.floor(Date.now() / 1000) + expiresInSec,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', secret).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyPasswordResetToken(
+  token: string,
+  secret = getOtpSigningSecret(),
+  nowSec = Math.floor(Date.now() / 1000),
+): string {
+  const dot = token.indexOf('.');
+  if (dot <= 0 || dot === token.length - 1) {
+    throw new Error('INVALID_RESET_TOKEN');
+  }
+  const encoded = token.slice(0, dot);
+  const providedSig = token.slice(dot + 1);
+  const expectedSig = createHmac('sha256', secret).update(encoded).digest('base64url');
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new Error('INVALID_RESET_TOKEN_SIGNATURE');
+  }
+  const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+    phone?: string;
+    purpose?: string;
+    exp?: number;
+  };
+  if (
+    parsed.purpose !== 'PASSWORD_RESET_SESSION' ||
+    !parsed.phone ||
+    typeof parsed.exp !== 'number' ||
+    parsed.exp <= nowSec
+  ) {
+    throw new Error('RESET_TOKEN_EXPIRED');
+  }
+  return parsed.phone;
 }
 
 export function hashOtpCode(phone: string, code: string): string {
@@ -52,6 +108,7 @@ export function signOtpVerificationToken(
   secret = getOtpSigningSecret(),
 ): string {
   const payload: OtpVerificationTokenPayload = {
+    jti: `otp_${randomUUID().replace(/-/g, '')}`,
     phone,
     purpose,
     verified: true,
@@ -67,6 +124,7 @@ export function verifyOtpVerificationToken(
   expectedPhone: string,
   secret = getOtpSigningSecret(),
   nowSec = Math.floor(Date.now() / 1000),
+  expectedPurpose?: OtpPurpose,
 ): OtpVerificationTokenPayload {
   const dot = token.indexOf('.');
   if (dot <= 0 || dot === token.length - 1) {
@@ -86,11 +144,14 @@ export function verifyOtpVerificationToken(
     Buffer.from(encoded, 'base64url').toString('utf8'),
   ) as OtpVerificationTokenPayload;
 
-  if (!parsed.verified || parsed.exp <= nowSec) {
+  if (!parsed.verified || typeof parsed.exp !== 'number' || parsed.exp <= nowSec || !parsed.jti) {
     throw new Error('OTP_TOKEN_EXPIRED');
   }
   if (parsed.phone !== expectedPhone) {
     throw new Error('OTP_PHONE_MISMATCH');
+  }
+  if (expectedPurpose && parsed.purpose !== expectedPurpose) {
+    throw new Error('OTP_PURPOSE_MISMATCH');
   }
   return parsed;
 }
@@ -164,10 +225,19 @@ export class OtpService {
         ? `Your Neira password reset code is: *${code}*\n\nValid for 5 minutes. If you did not request a password reset, ignore this message.`
         : `Your Neira verification code is: *${code}*\n\nValid for 5 minutes. Never share this code with anyone.`;
 
-    if (deps?.sendWhatsAppOtp) {
-      await deps.sendWhatsAppOtp(phone, messageText);
-    } else {
-      await this.dispatchViaWhatsAppService(phone, messageText, code);
+    try {
+      if (deps?.sendWhatsAppOtp) {
+        await deps.sendWhatsAppOtp(phone, messageText);
+      } else {
+        await this.dispatchViaWhatsAppService(phone, messageText, code);
+      }
+    } catch (err) {
+      // Roll back OTP & resend cooldown on delivery failure so users are not locked out for 60s
+      await Promise.all([
+        this.redis.del(otpKey).catch(() => undefined),
+        this.redis.del(cooldownKey).catch(() => undefined),
+      ]);
+      throw err;
     }
 
     return {
@@ -176,6 +246,35 @@ export class OtpService {
       resendAfterSec: OTP_COOLDOWN_SEC,
       channel: 'WHATSAPP',
     };
+  }
+
+  async consumeOtpVerificationToken(
+    token: string,
+    expectedPhone: string,
+    expectedPurpose: OtpPurpose,
+  ): Promise<OtpVerificationTokenPayload> {
+    const payload = verifyOtpVerificationToken(
+      token,
+      expectedPhone,
+      undefined,
+      undefined,
+      expectedPurpose,
+    );
+    const usedKey = `otp:token:used:${payload.jti}`;
+    const remaining = Math.max(payload.exp - Math.floor(Date.now() / 1000), 10);
+    if (typeof this.redis.setNx === 'function') {
+      const claimed = await this.redis.setNx(usedKey, '1', remaining);
+      if (!claimed) {
+        throw new Error('OTP_TOKEN_ALREADY_USED');
+      }
+    } else {
+      const existing = await this.redis.get(usedKey);
+      if (existing) {
+        throw new Error('OTP_TOKEN_ALREADY_USED');
+      }
+      await this.redis.set(usedKey, '1', remaining);
+    }
+    return payload;
   }
 
   async verifyOtp(
@@ -223,10 +322,12 @@ export class OtpService {
           message: 'Too many invalid attempts; please request a new WhatsApp code',
         });
       }
+      const remainingTtl =
+        typeof this.redis.ttl === 'function' ? await this.redis.ttl(otpKey).catch(() => -1) : -1;
       await this.redis.set(
         otpKey,
         JSON.stringify({ codeHash: record.codeHash, attempts: nextAttempts }),
-        OTP_TTL_SEC,
+        remainingTtl > 0 ? remainingTtl : OTP_TTL_SEC,
       );
       throw new BadRequestException({
         code: 'OTP_INVALID',
@@ -253,7 +354,10 @@ export class OtpService {
     try {
       const res = await fetch(`${this.whatsappUrl}/internal/whatsapp/messages/send`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [INTERNAL_SERVICE_KEY_HEADER]: resolveInternalServiceKey(),
+        },
         body: JSON.stringify({
           toPhone: phone,
           text,

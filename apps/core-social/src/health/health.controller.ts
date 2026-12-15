@@ -5,7 +5,9 @@ import { S3Client, HeadBucketCommand } from '@aws-sdk/client-s3';
 import { buildLivenessPayload, runReadinessChecks } from '@neira/common';
 import { MINIO_BUCKETS } from '@neira/contracts';
 import { socialDbPool } from '../db/client';
+import { PublicInternal } from '../common/internal-service.guard';
 
+@PublicInternal()
 @Controller('health')
 export class HealthController {
   private readonly redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';

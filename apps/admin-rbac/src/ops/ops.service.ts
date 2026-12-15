@@ -130,7 +130,7 @@ export class OpsService {
       .where(eq(transcodeJobs.id, job.id))
       .returning();
 
-    await this.rabbitmq.publish(
+    await this.rabbitmq.publishOrEnqueueOutbox(
       ROUTING_KEYS.MEDIA_TRANSCODE_RETRY,
       {
         videoId: updated.videoId,

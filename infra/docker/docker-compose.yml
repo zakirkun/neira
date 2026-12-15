@@ -13,7 +13,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-neira_dev_password}
       POSTGRES_DB: postgres
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - neira_pg_data:/var/lib/postgresql/data
       - ./postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
@@ -29,13 +29,23 @@ services:
     image: redis:7.4-alpine
     container_name: neira-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "allkeys-lru"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+        fi
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - neira_redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then redis-cli -a \"$$REDIS_PASSWORD\" ping; else redis-cli ping; fi"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -50,17 +60,39 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-neira}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-neira_dev_password}
     ports:
-      - "${RABBITMQ_PORT:-5672}:5672"
-      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     volumes:
       - neira_rmq_data:/var/lib/rabbitmq
-      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
-      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-neira.conf:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
       retries: 12
+    networks:
+      - neira-net
+
+  rabbitmq-init:
+    image: curlimages/curl:8.11.1
+    container_name: neira-rabbitmq-init
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      RABBITMQ_USER: ${RABBITMQ_USER:-neira}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-neira_dev_password}
+    volumes:
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    entrypoint: >
+      /bin/sh -c '
+      curl -sf --retry 15 --retry-delay 2 --retry-all-errors
+      -u "$$RABBITMQ_USER:$$RABBITMQ_PASSWORD"
+      -H "Content-Type: application/json"
+      --data-binary @/etc/rabbitmq/definitions.json
+      http://rabbitmq:15672/api/definitions &&
+      echo "RabbitMQ topology definitions imported successfully."
+      '
     networks:
       - neira-net
 
@@ -74,8 +106,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-neira_minio_access}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - neira_minio_data:/data
     healthcheck:
@@ -124,9 +156,48 @@ services:
       - neira-net
 
   # ===========================================================================
-  # Application Services (Lean 4-Service NestJS Split + SvelteKit Admin Web)
+  # Application Services (5 NestJS Services + SvelteKit Admin Web)
   # Start with: docker compose --profile apps up --build -d
   # ===========================================================================
+  core-social-migrate:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/core-social/Dockerfile
+    container_name: neira-core-social-migrate
+    restart: "no"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      NEIRA_SKIP_DOTENV: "true"
+      SOCIAL_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_social
+    command: ["sh", "-c", "node apps/core-social/dist/db/migrate.js && node apps/core-social/dist/db/seed.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - neira-net
+
+  admin-rbac-migrate:
+    profiles: ["apps"]
+    build:
+      context: ../..
+      dockerfile: apps/admin-rbac/Dockerfile
+    container_name: neira-admin-rbac-migrate
+    restart: "no"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      NEIRA_SKIP_DOTENV: "true"
+      ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_admin
+      ADMIN_SEED_EMAIL: ${ADMIN_SEED_EMAIL:-ops@neira.app}
+      ADMIN_SEED_PASSWORD: ${ADMIN_SEED_PASSWORD:-NeiraAdmin#2026!}
+      ADMIN_MOD_SEED_PASSWORD: ${ADMIN_MOD_SEED_PASSWORD:-NeiraMod#2026!}
+    command: ["sh", "-c", "node apps/admin-rbac/dist/db/migrate.js && node apps/admin-rbac/dist/db/seed.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - neira-net
+
   core-social:
     profiles: ["apps"]
     build:
@@ -138,7 +209,7 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       CORE_SOCIAL_PORT: 3001
       SOCIAL_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_social
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-neira}:${RABBITMQ_PASSWORD:-neira_dev_password}@rabbitmq:5672
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
@@ -151,12 +222,16 @@ services:
       OTP_SIGNING_SECRET: ${OTP_SIGNING_SECRET:-dev_neira_otp_secret_replace_in_production_32chars}
       CAPTCHA_SIGNING_SECRET: ${CAPTCHA_SIGNING_SECRET:-dev_neira_captcha_secret_replace_in_production_32chars}
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-dev_neira_totp_encryption_key_replace_in_production_32chars}
+      CONTACT_HASH_PEPPER: ${CONTACT_HASH_PEPPER:-dev_neira_contact_hash_pepper_replace_in_production_32chars}
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-neira.app}
       MEDIA_PROXY_SIGNING_SECRET: ${MEDIA_PROXY_SIGNING_SECRET:-dev_neira_media_proxy_secret_replace_in_production_32chars}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
+      core-social-migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:
@@ -164,7 +239,7 @@ services:
       minio:
         condition: service_healthy
     ports:
-      - "${CORE_SOCIAL_PORT:-3001}:3001"
+      - "127.0.0.1:${CORE_SOCIAL_PORT:-3001}:3001"
     networks:
       - neira-net
 
@@ -179,18 +254,22 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       ADMIN_RBAC_PORT: 3002
       ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_admin
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-neira}:${RABBITMQ_PASSWORD:-neira_dev_password}@rabbitmq:5672
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
+      MINIO_PUBLIC_MEDIA_BASE_URL: ${MINIO_PUBLIC_MEDIA_BASE_URL:-http://localhost:8080/media}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
+      admin-rbac-migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
     ports:
-      - "${ADMIN_RBAC_PORT:-3002}:3002"
+      - "127.0.0.1:${ADMIN_RBAC_PORT:-3002}:3002"
     networks:
       - neira-net
 
@@ -204,7 +283,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       GATEWAY_PORT: 3000
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
       CORE_SOCIAL_URL: http://core-social:3001
       ADMIN_RBAC_URL: http://admin-rbac:3002
       WHATSAPP_SERVICE_URL: http://whatsapp:3003
@@ -221,6 +300,9 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
       GATEWAY_TOKEN_SECRET: ${GATEWAY_TOKEN_SECRET:-}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
+      ADMIN_INTERNAL_API_KEY: ${ADMIN_INTERNAL_API_KEY:-}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:4000}
     depends_on:
       redis:
         condition: service_healthy
@@ -231,7 +313,7 @@ services:
       admin-rbac:
         condition: service_started
     ports:
-      - "${GATEWAY_PORT:-3000}:3000"
+      - "127.0.0.1:${GATEWAY_PORT:-3000}:3000"
     networks:
       - neira-net
 
@@ -272,10 +354,11 @@ services:
       WHATSAPP_SERVICE_PORT: 3003
       WA_SESSIONS_DIR: /data/wa-sessions
       WA_DEFAULT_SESSION_ID: ${WA_DEFAULT_SESSION_ID:-neira-otp-primary}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
     volumes:
       - neira_wa_sessions:/data/wa-sessions
     ports:
-      - "${WHATSAPP_SERVICE_PORT:-3003}:3003"
+      - "127.0.0.1:${WHATSAPP_SERVICE_PORT:-3003}:3003"
     networks:
       - neira-net
 
@@ -292,11 +375,15 @@ services:
       PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Neira Ops}
       INTERNAL_API_GATEWAY_URL: http://gateway:3000
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
+      ADMIN_INTERNAL_API_KEY: ${ADMIN_INTERNAL_API_KEY:-}
+      PROTOCOL_HEADER: x-forwarded-proto
+      HOST_HEADER: x-forwarded-host
+      ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-false}
     depends_on:
       gateway:
         condition: service_started
     ports:
-      - "${ADMIN_WEB_PORT:-4000}:4000"
+      - "127.0.0.1:${ADMIN_WEB_PORT:-4000}:4000"
     networks:
       - neira-net
 
@@ -317,7 +404,7 @@ services:
       - ../monitoring/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
       - neira_prometheus_data:/prometheus
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     networks:
       - neira-net
 
@@ -337,7 +424,7 @@ services:
     depends_on:
       - prometheus
     ports:
-      - "${GRAFANA_PORT:-3005}:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3005}:3000"
     networks:
       - neira-net
 

@@ -2,8 +2,8 @@ import {
   bigint,
   bigserial,
   boolean,
+  customType,
   doublePrecision,
-  geometry,
   index,
   inet,
   integer,
@@ -13,10 +13,36 @@ import {
   real,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+
+export interface GeoPointXY {
+  x: number;
+  y: number;
+}
+
+/**
+ * PostGIS `geography(Point, 4326)` column type so `ST_DWithin(places.location, ...)`
+ * uses `idx_places_location_gist` directly without a geometry->geography cast.
+ */
+const geographyPoint = customType<{ data: GeoPointXY; driverData: string }>({
+  dataType() {
+    return 'geography(Point, 4326)';
+  },
+  toDriver(value: GeoPointXY): string {
+    return `SRID=4326;POINT(${value.x} ${value.y})`;
+  },
+  fromDriver(value: string): GeoPointXY {
+    const match = /POINT\s*\(\s*([-0-9.]+)\s+([-0-9.]+)\s*\)/i.exec(value);
+    if (match) {
+      return { x: Number(match[1]), y: Number(match[2]) };
+    }
+    return { x: 0, y: 0 };
+  },
+});
 
 export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -42,21 +68,30 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const authSessions = pgTable('auth_sessions', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  refreshTokenHash: varchar('refresh_token_hash', { length: 255 }).notNull().unique(),
-  deviceId: varchar('device_id', { length: 128 }),
-  deviceName: varchar('device_name', { length: 128 }),
-  platform: varchar('platform', { length: 16 }),
-  fcmToken: varchar('fcm_token', { length: 512 }),
-  ipAddress: inet('ip_address'),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenFamilyId: uuid('token_family_id').defaultRandom().notNull(),
+    refreshTokenHash: varchar('refresh_token_hash', { length: 255 }).notNull().unique(),
+    deviceId: varchar('device_id', { length: 128 }),
+    deviceName: varchar('device_name', { length: 128 }),
+    platform: varchar('platform', { length: 16 }),
+    fcmToken: varchar('fcm_token', { length: 512 }),
+    ipAddress: inet('ip_address'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedReason: varchar('revoked_reason', { length: 32 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_auth_sessions_user').on(table.userId),
+    index('idx_auth_sessions_family').on(table.tokenFamilyId),
+  ],
+);
 
 export const userTwoFactor = pgTable('user_two_factor', {
   userId: uuid('user_id')
@@ -113,7 +148,10 @@ export const follows = pgTable(
     status: varchar('status', { length: 16 }).default('ACTIVE').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [primaryKey({ columns: [table.followerId, table.followingId] })],
+  (table) => [
+    primaryKey({ columns: [table.followerId, table.followingId] }),
+    index('idx_follows_following').on(table.followingId, table.status),
+  ],
 );
 
 export const userBlocks = pgTable(
@@ -127,7 +165,24 @@ export const userBlocks = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [primaryKey({ columns: [table.blockerId, table.blockedId] })],
+  (table) => [
+    primaryKey({ columns: [table.blockerId, table.blockedId] }),
+    index('idx_user_blocks_blocked').on(table.blockedId),
+  ],
+);
+
+export const userMutes = pgTable(
+  'user_mutes',
+  {
+    muterId: uuid('muter_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    mutedId: uuid('muted_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.muterId, table.mutedId] })],
 );
 
 export const places = pgTable(
@@ -144,7 +199,7 @@ export const places = pgTable(
     coverThumbhash: varchar('cover_thumbhash', { length: 64 }),
     latitude: doublePrecision('latitude').notNull(),
     longitude: doublePrecision('longitude').notNull(),
-    location: geometry('location', { type: 'point', mode: 'xy', srid: 4326 }),
+    location: geographyPoint('location').notNull(),
     isVerified: boolean('is_verified').default(false).notNull(),
     isFeatured: boolean('is_featured').default(false).notNull(),
     videosCount: bigint('videos_count', { mode: 'number' }).default(0).notNull(),
@@ -153,23 +208,27 @@ export const places = pgTable(
   (table) => [index('idx_places_location_gist').using('gist', table.location)],
 );
 
-export const sounds = pgTable('sounds', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  creatorId: uuid('creator_id')
-    .notNull()
-    .references(() => users.id),
-  sourceVideoId: uuid('source_video_id'),
-  title: varchar('title', { length: 200 }).notNull(),
-  artistName: varchar('artist_name', { length: 120 }).notNull(),
-  audioUrl: text('audio_url').notNull(),
-  coverUrl: text('cover_url'),
-  waveformPeaks: jsonb('waveform_peaks').$type<number[]>(),
-  durationMs: integer('duration_ms').notNull(),
-  isOriginal: boolean('is_original').default(true).notNull(),
-  status: varchar('status', { length: 16 }).default('ACTIVE').notNull(),
-  usageCount: bigint('usage_count', { mode: 'number' }).default(0).notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const sounds = pgTable(
+  'sounds',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    creatorId: uuid('creator_id')
+      .notNull()
+      .references(() => users.id),
+    sourceVideoId: uuid('source_video_id'),
+    title: varchar('title', { length: 200 }).notNull(),
+    artistName: varchar('artist_name', { length: 120 }).notNull(),
+    audioUrl: text('audio_url').notNull(),
+    coverUrl: text('cover_url'),
+    waveformPeaks: jsonb('waveform_peaks').$type<number[]>(),
+    durationMs: integer('duration_ms').notNull(),
+    isOriginal: boolean('is_original').default(true).notNull(),
+    status: varchar('status', { length: 16 }).default('ACTIVE').notNull(),
+    usageCount: bigint('usage_count', { mode: 'number' }).default(0).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('uidx_sounds_source_video_id').on(table.sourceVideoId)],
+);
 
 export const videos = pgTable(
   'videos',

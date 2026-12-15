@@ -4,8 +4,11 @@ import {
   correlationIdMiddleware,
   createServiceLogger,
   GlobalExceptionFilter,
+  loadRootEnv,
 } from '@neira/common';
 import { AppModule } from './app.module';
+
+loadRootEnv();
 
 async function bootstrap() {
   const logger = createServiceLogger('admin-rbac-service');

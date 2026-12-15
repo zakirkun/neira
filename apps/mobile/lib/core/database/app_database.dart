@@ -129,7 +129,8 @@ class AppDatabase extends _$AppDatabase {
 }
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
-  final db = AppDatabase.forFile();
+  final isTest = Platform.environment.containsKey('FLUTTER_TEST');
+  final db = isTest ? AppDatabase.inMemory() : AppDatabase.forFile();
   ref.onDispose(db.close);
   return db;
 });

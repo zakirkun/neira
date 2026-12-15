@@ -79,9 +79,8 @@ export class AuthController {
     @Req() req: RequestWithCorrelation,
   ): Promise<ApiResponse<RequestOtpResponseDto>> {
     const dto = parseWithSchema(requestOtpSchema, body);
-    if (dto.purpose === 'REGISTER') {
-      await this.captchaService.assertValid('REGISTER', dto);
-    }
+    const captchaPurpose = dto.purpose === 'PASSWORD_RESET' ? 'FORGOT_PASSWORD' : 'REGISTER';
+    await this.captchaService.assertValid(captchaPurpose, dto);
     const data = await this.otpService.requestOtp(dto.phone, dto.purpose);
     return this.ok(data, req);
   }

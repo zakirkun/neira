@@ -46,21 +46,21 @@ class CaptchaVerifiedResult {
 
 class ForgotPasswordRequestResult {
   const ForgotPasswordRequestResult({
-    required this.phone,
+    required this.resetToken,
     required this.phoneMasked,
     required this.expiresInSec,
     required this.resendAfterSec,
   });
 
-  final String phone;
+  final String resetToken;
   final String phoneMasked;
   final int expiresInSec;
   final int resendAfterSec;
 
   factory ForgotPasswordRequestResult.fromJson(Map<String, dynamic> json) {
     return ForgotPasswordRequestResult(
-      phone: json['phone'] as String,
-      phoneMasked: json['phoneMasked'] as String? ?? json['phone'] as String,
+      resetToken: json['resetToken'] as String? ?? '',
+      phoneMasked: json['phoneMasked'] as String? ?? '',
       expiresInSec: (json['expiresInSec'] as num?)?.toInt() ?? 300,
       resendAfterSec: (json['resendAfterSec'] as num?)?.toInt() ?? 60,
     );

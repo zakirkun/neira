@@ -14,14 +14,26 @@ export class AdminRedisService implements OnModuleDestroy {
       maxRetriesPerRequest: 2,
       enableOfflineQueue: false,
     });
+    this.client.on('error', () => undefined);
+  }
+
+  private async ensureConnected(): Promise<void> {
+    if (this.client.status === 'wait') {
+      await this.client.connect();
+    }
   }
 
   private accessKey(adminId: string): string {
     return `rbac:admin:${adminId}:access`;
   }
 
+  private revokedJtiKey(jti: string): string {
+    return `rbac:admin:revoked:${jti}`;
+  }
+
   async getCachedAccess(adminId: string): Promise<AdminAccessContext | null> {
     try {
+      await this.ensureConnected();
       const raw = await this.client.get(this.accessKey(adminId));
       if (!raw) return null;
       return JSON.parse(raw) as AdminAccessContext;
@@ -32,6 +44,7 @@ export class AdminRedisService implements OnModuleDestroy {
 
   async setCachedAccess(adminId: string, context: AdminAccessContext): Promise<void> {
     try {
+      await this.ensureConnected();
       await this.client.set(
         this.accessKey(adminId),
         JSON.stringify(context),
@@ -45,6 +58,7 @@ export class AdminRedisService implements OnModuleDestroy {
 
   async invalidateAdminAccess(adminId: string): Promise<void> {
     try {
+      await this.ensureConnected();
       await this.client.del(this.accessKey(adminId));
     } catch {
       // Ignore transient Redis error
@@ -53,6 +67,7 @@ export class AdminRedisService implements OnModuleDestroy {
 
   async invalidateAllAdminAccess(): Promise<void> {
     try {
+      await this.ensureConnected();
       let cursor = '0';
       do {
         const [nextCursor, keys] = await this.client.scan(
@@ -72,7 +87,28 @@ export class AdminRedisService implements OnModuleDestroy {
     }
   }
 
+  async revokeAdminJti(jti: string, ttlSec: number): Promise<void> {
+    try {
+      await this.ensureConnected();
+      await this.client.set(this.revokedJtiKey(jti), '1', 'EX', Math.max(60, Math.ceil(ttlSec)));
+    } catch {
+      // Ignore transient Redis error
+    }
+  }
+
+  async isAdminJtiRevoked(jti: string): Promise<boolean> {
+    try {
+      await this.ensureConnected();
+      const val = await this.client.get(this.revokedJtiKey(jti));
+      return val === '1';
+    } catch {
+      return false;
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
-    await this.client.quit().catch(() => undefined);
+    if (this.client.status !== 'wait' && this.client.status !== 'end') {
+      await this.client.quit().catch(() => this.client.disconnect());
+    }
   }
 }

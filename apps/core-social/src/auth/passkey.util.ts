@@ -4,6 +4,7 @@ export interface ParsedClientData {
   type: string;
   challenge: string;
   origin?: string;
+  crossOrigin?: boolean;
 }
 
 export interface ParsedAuthenticatorData {
@@ -25,6 +26,10 @@ export function parseAndVerifyClientData(
   clientDataJsonBase64: string,
   expectedType: 'webauthn.create' | 'webauthn.get',
   expectedChallenge: string,
+  options?: {
+    expectedRpId?: string;
+    allowedOrigins?: string[];
+  },
 ): ParsedClientData {
   let parsed: ParsedClientData;
   try {
@@ -38,13 +43,47 @@ export function parseAndVerifyClientData(
     throw new Error('PASSKEY_TYPE_MISMATCH');
   }
 
+  if (parsed.crossOrigin === true) {
+    throw new Error('PASSKEY_CROSS_ORIGIN_FORBIDDEN');
+  }
+
   const a = Buffer.from(parsed.challenge ?? '', 'utf8');
   const b = Buffer.from(expectedChallenge, 'utf8');
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
     throw new Error('PASSKEY_CHALLENGE_MISMATCH');
   }
 
+  if (options?.expectedRpId || (options?.allowedOrigins && options.allowedOrigins.length > 0)) {
+    const allowed = new Set<string>(options.allowedOrigins ?? []);
+    if (options.expectedRpId) {
+      allowed.add(`https://${options.expectedRpId}`);
+    }
+    if (!parsed.origin || !allowed.has(parsed.origin.trim())) {
+      throw new Error('PASSKEY_ORIGIN_MISMATCH');
+    }
+  }
+
   return parsed;
+}
+
+export function verifyRpIdHash(rpIdHash: Buffer, expectedRpId: string): boolean {
+  const expected = createHash('sha256').update(expectedRpId, 'utf8').digest();
+  if (rpIdHash.length !== expected.length) return false;
+  return timingSafeEqual(rpIdHash, expected);
+}
+
+/**
+ * WebAuthn Level 2 §7.2 signCount anti-cloning check:
+ * If either the stored counter or incoming signCount is > 0, incoming MUST strictly exceed stored.
+ */
+export function isValidSignCountProgression(
+  storedCounter: number,
+  incomingSignCount: number,
+): boolean {
+  if (storedCounter > 0 || incomingSignCount > 0) {
+    return incomingSignCount > storedCounter;
+  }
+  return true;
 }
 
 export function parseAuthenticatorData(authenticatorDataBase64: string): ParsedAuthenticatorData {
@@ -68,7 +107,12 @@ export function parseAuthenticatorData(authenticatorDataBase64: string): ParsedA
 export function assertValidEcPublicKeySpki(publicKeySpkiBase64: string): number {
   const der = decodeBase64Flexible(publicKeySpkiBase64);
   const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
-  if (key.asymmetricKeyType === 'ec') return -7; // COSE ES256
+  if (key.asymmetricKeyType === 'ec') {
+    if (key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+      throw new Error('PASSKEY_UNSUPPORTED_EC_CURVE');
+    }
+    return -7; // COSE ES256 (P-256 only)
+  }
   if (key.asymmetricKeyType === 'ed25519') return -8; // COSE EdDSA
   throw new Error('PASSKEY_UNSUPPORTED_KEY_TYPE');
 }

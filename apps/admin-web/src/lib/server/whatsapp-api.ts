@@ -13,11 +13,28 @@ function getGatewayBaseUrl(): string {
 }
 
 function getAdminInternalKey(): string {
-  return (
-    env.ADMIN_INTERNAL_API_KEY ??
-    env.ADMIN_JWT_SECRET ??
-    'dev_neira_admin_secret_replace_in_production_32chars'
-  );
+  const configured =
+    env.ADMIN_INTERNAL_API_KEY?.trim() || env.ADMIN_JWT_SECRET?.trim() || '';
+
+  if (configured.length >= 32) {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      configured.toLowerCase().startsWith('dev_neira_')
+    ) {
+      throw new Error(
+        'FATAL_SECURITY_CONFIG: Replace dev_neira_* ADMIN_INTERNAL_API_KEY/ADMIN_JWT_SECRET in production',
+      );
+    }
+    return configured;
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'FATAL_SECURITY_CONFIG: ADMIN_INTERNAL_API_KEY or ADMIN_JWT_SECRET (min 32 chars) must be configured in production',
+    );
+  }
+
+  return 'dev_neira_admin_secret_replace_in_production_32chars';
 }
 
 export class WhatsAppAdminApiError extends Error {
@@ -31,15 +48,28 @@ export class WhatsAppAdminApiError extends Error {
   }
 }
 
+export interface WhatsAppRequestAuth {
+  adminToken?: string | null;
+  actorId?: string;
+}
+
 async function requestGateway<T>(
   path: string,
-  init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; actorId?: string } = {},
+  init: {
+    method?: 'GET' | 'POST' | 'DELETE';
+    body?: unknown;
+    adminToken?: string | null;
+    actorId?: string;
+  } = {},
 ): Promise<T> {
   const url = `${getGatewayBaseUrl()}/api/v1/admin/whatsapp${path}`;
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'x-admin-internal-key': getAdminInternalKey(),
   };
+  if (init.adminToken) {
+    headers['x-admin-token'] = init.adminToken;
+  }
   if (init.actorId) {
     headers['x-admin-actor-id'] = init.actorId;
   }
@@ -74,11 +104,12 @@ async function requestGateway<T>(
     );
   }
 
-  if (!parsed.success) {
+  if (!parsed?.success) {
+    const errObj = (parsed as ApiErrorResponse | null)?.error;
     throw new WhatsAppAdminApiError(
-      parsed.error.message ?? `WhatsApp API failed (HTTP ${res.status})`,
+      errObj?.message ?? `WhatsApp API failed (HTTP ${res.status})`,
       res.status,
-      parsed.error.code ?? 'WHATSAPP_API_ERROR',
+      errObj?.code ?? 'WHATSAPP_API_ERROR',
     );
   }
 
@@ -94,55 +125,55 @@ async function requestGateway<T>(
 }
 
 export const whatsappAdminApi = {
-  listSessions(actorId?: string) {
-    return requestGateway<WhatsAppSessionDto[]>('/sessions', { actorId });
+  listSessions(auth?: WhatsAppRequestAuth) {
+    return requestGateway<WhatsAppSessionDto[]>('/sessions', { ...auth });
   },
 
-  createSession(payload: CreateWhatsAppSessionRequestDto, actorId?: string) {
+  createSession(payload: CreateWhatsAppSessionRequestDto, auth?: WhatsAppRequestAuth) {
     return requestGateway<WhatsAppSessionDto>('/sessions', {
       method: 'POST',
       body: payload,
-      actorId,
+      ...auth,
     });
   },
 
-  connectSession(sessionId: string, actorId?: string) {
+  connectSession(sessionId: string, auth?: WhatsAppRequestAuth) {
     return requestGateway<WhatsAppSessionDto>(
       `/sessions/${encodeURIComponent(sessionId)}/connect`,
-      { method: 'POST', actorId },
+      { method: 'POST', ...auth },
     );
   },
 
-  disconnectSession(sessionId: string, actorId?: string) {
+  disconnectSession(sessionId: string, auth?: WhatsAppRequestAuth) {
     return requestGateway<WhatsAppSessionDto>(
       `/sessions/${encodeURIComponent(sessionId)}/disconnect`,
-      { method: 'POST', actorId },
+      { method: 'POST', ...auth },
     );
   },
 
-  logoutSession(sessionId: string, actorId?: string) {
+  logoutSession(sessionId: string, auth?: WhatsAppRequestAuth) {
     return requestGateway<WhatsAppSessionDto>(
       `/sessions/${encodeURIComponent(sessionId)}/logout`,
-      { method: 'POST', actorId },
+      { method: 'POST', ...auth },
     );
   },
 
-  deleteSession(sessionId: string, actorId?: string) {
+  deleteSession(sessionId: string, auth?: WhatsAppRequestAuth) {
     return requestGateway<{ deleted: true; id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}`,
-      { method: 'DELETE', actorId },
+      { method: 'DELETE', ...auth },
     );
   },
 
-  sendMessage(payload: SendWhatsAppMessageRequestDto, actorId?: string) {
+  sendMessage(payload: SendWhatsAppMessageRequestDto, auth?: WhatsAppRequestAuth) {
     return requestGateway<WhatsAppMessageLogDto>('/messages/send', {
       method: 'POST',
       body: payload,
-      actorId,
+      ...auth,
     });
   },
 
-  listLogs(limit = 50, actorId?: string) {
-    return requestGateway<WhatsAppMessageLogDto[]>(`/logs?limit=${limit}`, { actorId });
+  listLogs(limit = 50, auth?: WhatsAppRequestAuth) {
+    return requestGateway<WhatsAppMessageLogDto[]>(`/logs?limit=${limit}`, { ...auth });
   },
 };

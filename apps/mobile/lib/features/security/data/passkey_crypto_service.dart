@@ -47,7 +47,9 @@ class LocalPasskeyRecord {
 
 abstract class PasskeyKeyStore {
   Future<LocalPasskeyRecord?> loadActivePasskey();
+  Future<List<LocalPasskeyRecord>> loadAllPasskeys();
   Future<void> saveActivePasskey(LocalPasskeyRecord record);
+  Future<void> removePasskey(String credentialId);
   Future<void> clear();
 }
 
@@ -55,45 +57,109 @@ class SecurePasskeyKeyStore implements PasskeyKeyStore {
   SecurePasskeyKeyStore([FlutterSecureStorage? storage])
       : _storage = storage ?? const FlutterSecureStorage();
 
-  static const _storageKey = 'neira_active_passkey_ed25519_v1';
+  static const _legacyStorageKey = 'neira_active_passkey_ed25519_v1';
+  static const _multiStorageKey = 'neira_passkeys_ed25519_v2';
   final FlutterSecureStorage _storage;
 
   @override
-  Future<LocalPasskeyRecord?> loadActivePasskey() async {
-    final raw = await _storage.read(key: _storageKey);
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      return LocalPasskeyRecord.fromJson(
-        jsonDecode(raw) as Map<String, dynamic>,
-      );
-    } catch (_) {
-      return null;
+  Future<List<LocalPasskeyRecord>> loadAllPasskeys() async {
+    final multiRaw = await _storage.read(key: _multiStorageKey);
+    if (multiRaw != null && multiRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(multiRaw);
+        if (decoded is List) {
+          return decoded
+              .whereType<Map<String, dynamic>>()
+              .map(LocalPasskeyRecord.fromJson)
+              .toList(growable: false);
+        }
+      } catch (_) {
+        // Fall through to legacy check
+      }
     }
+
+    final legacyRaw = await _storage.read(key: _legacyStorageKey);
+    if (legacyRaw != null && legacyRaw.isNotEmpty) {
+      try {
+        final record = LocalPasskeyRecord.fromJson(
+          jsonDecode(legacyRaw) as Map<String, dynamic>,
+        );
+        return [record];
+      } catch (_) {
+        return const [];
+      }
+    }
+    return const [];
   }
 
   @override
-  Future<void> saveActivePasskey(LocalPasskeyRecord record) {
-    return _storage.write(key: _storageKey, value: jsonEncode(record.toJson()));
+  Future<LocalPasskeyRecord?> loadActivePasskey() async {
+    final all = await loadAllPasskeys();
+    return all.isEmpty ? null : all.last;
   }
-
-  @override
-  Future<void> clear() => _storage.delete(key: _storageKey);
-}
-
-class InMemoryPasskeyKeyStore implements PasskeyKeyStore {
-  LocalPasskeyRecord? _record;
-
-  @override
-  Future<LocalPasskeyRecord?> loadActivePasskey() async => _record;
 
   @override
   Future<void> saveActivePasskey(LocalPasskeyRecord record) async {
-    _record = record;
+    final existing = (await loadAllPasskeys())
+        .where((r) => r.credentialId != record.credentialId)
+        .toList();
+    existing.add(record);
+    await _storage.write(
+      key: _multiStorageKey,
+      value: jsonEncode(existing.map((e) => e.toJson()).toList()),
+    );
+    await _storage.delete(key: _legacyStorageKey);
+  }
+
+  @override
+  Future<void> removePasskey(String credentialId) async {
+    final remaining = (await loadAllPasskeys())
+        .where((r) => r.credentialId != credentialId)
+        .toList();
+    if (remaining.isEmpty) {
+      await clear();
+      return;
+    }
+    await _storage.write(
+      key: _multiStorageKey,
+      value: jsonEncode(remaining.map((e) => e.toJson()).toList()),
+    );
   }
 
   @override
   Future<void> clear() async {
-    _record = null;
+    await Future.wait([
+      _storage.delete(key: _multiStorageKey),
+      _storage.delete(key: _legacyStorageKey),
+    ]);
+  }
+}
+
+class InMemoryPasskeyKeyStore implements PasskeyKeyStore {
+  final List<LocalPasskeyRecord> _records = [];
+
+  @override
+  Future<List<LocalPasskeyRecord>> loadAllPasskeys() async =>
+      List.unmodifiable(_records);
+
+  @override
+  Future<LocalPasskeyRecord?> loadActivePasskey() async =>
+      _records.isEmpty ? null : _records.last;
+
+  @override
+  Future<void> saveActivePasskey(LocalPasskeyRecord record) async {
+    _records.removeWhere((r) => r.credentialId == record.credentialId);
+    _records.add(record);
+  }
+
+  @override
+  Future<void> removePasskey(String credentialId) async {
+    _records.removeWhere((r) => r.credentialId == credentialId);
+  }
+
+  @override
+  Future<void> clear() async {
+    _records.clear();
   }
 }
 
@@ -107,6 +173,18 @@ class PasskeyRegistrationPayload {
   final String credentialId;
   final String publicKeySpkiBase64;
   final String clientDataJsonBase64;
+}
+
+/// Holds an uncommitted Passkey registration so callers persist the local private key
+/// ONLY after `/auth/passkeys/register/verify` succeeds on the backend.
+class PendingPasskeyRegistration {
+  const PendingPasskeyRegistration({
+    required this.payload,
+    required this.record,
+  });
+
+  final PasskeyRegistrationPayload payload;
+  final LocalPasskeyRecord record;
 }
 
 class PasskeyAssertionPayload {
@@ -137,7 +215,9 @@ class PasskeyCryptoService {
     return (await keyStore.loadActivePasskey()) != null;
   }
 
-  Future<PasskeyRegistrationPayload> createCredential({
+  /// Generates a fresh Ed25519 Passkey credential in memory WITHOUT saving to secure
+  /// storage yet. Call [commitCredential] after server verification succeeds.
+  Future<PendingPasskeyRegistration> prepareCredential({
     required String challenge,
     required String rpId,
   }) async {
@@ -156,27 +236,56 @@ class PasskeyCryptoService {
       'origin': 'https://$rpId',
     });
 
-    await keyStore.saveActivePasskey(
-      LocalPasskeyRecord(
-        credentialId: credentialId,
-        privateKeySeed: privateSeed,
-        publicKeyBytes: publicKey.bytes,
-        signCount: 0,
-      ),
+    final record = LocalPasskeyRecord(
+      credentialId: credentialId,
+      privateKeySeed: privateSeed,
+      publicKeyBytes: publicKey.bytes,
+      signCount: 0,
     );
 
-    return PasskeyRegistrationPayload(
+    final payload = PasskeyRegistrationPayload(
       credentialId: credentialId,
       publicKeySpkiBase64: _b64UrlNoPad(spkiBytes),
       clientDataJsonBase64: _b64UrlNoPad(utf8.encode(clientDataJson)),
     );
+
+    return PendingPasskeyRegistration(payload: payload, record: record);
+  }
+
+  Future<void> commitCredential(LocalPasskeyRecord record) {
+    return keyStore.saveActivePasskey(record);
+  }
+
+  Future<void> deleteLocalCredential(String credentialId) {
+    return keyStore.removePasskey(credentialId);
+  }
+
+  Future<PasskeyRegistrationPayload> createCredential({
+    required String challenge,
+    required String rpId,
+  }) async {
+    final pending = await prepareCredential(challenge: challenge, rpId: rpId);
+    await commitCredential(pending.record);
+    return pending.payload;
   }
 
   Future<PasskeyAssertionPayload> signAssertion({
     required String challenge,
     required String rpId,
+    List<String>? allowCredentialIds,
   }) async {
-    final stored = await keyStore.loadActivePasskey();
+    final all = await keyStore.loadAllPasskeys();
+    LocalPasskeyRecord? stored;
+    if (allowCredentialIds != null && allowCredentialIds.isNotEmpty) {
+      for (final record in all.reversed) {
+        if (allowCredentialIds.contains(record.credentialId)) {
+          stored = record;
+          break;
+        }
+      }
+    }
+    stored ??= all.isEmpty ? null : all.last;
+
     if (stored == null) {
       throw StateError(
         'No Passkey is registered on this device yet. Enable a Passkey in Profile > Security first.',

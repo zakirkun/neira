@@ -37,8 +37,8 @@
           name="email"
           type="email"
           required
-          value={form?.email ?? 'ops@neira.app'}
-          placeholder="ops@neira.app"
+          value={form?.email ?? ''}
+          placeholder="staff@neira.app"
           class="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
         />
       </div>
@@ -64,10 +64,12 @@
       </button>
     </form>
 
-    <div class="mt-5 rounded-lg border border-border bg-surface/60 p-3 text-[11px] text-muted">
-      <p class="font-semibold text-foreground">Default Seed Accounts (Local Dev):</p>
-      <p class="mt-1 font-mono">Super Admin: ops@neira.app / NeiraAdmin#2026!</p>
-      <p class="font-mono">Moderator: mod@neira.app / NeiraMod#2026!</p>
-    </div>
+    {#if data.isDev}
+      <div class="mt-5 rounded-lg border border-border bg-surface/60 p-3 text-[11px] text-muted">
+        <p class="font-semibold text-foreground">Local Dev Seed Accounts:</p>
+        <p class="mt-1 font-mono">Super Admin: ops@neira.app (see seed.ts)</p>
+        <p class="font-mono">Moderator: mod@neira.app (see seed.ts)</p>
+      </div>
+    {/if}
   </div>
 </div>

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { resolveRequiredSecret } from '@neira/common';
 
 export interface VerifiedGoogleIdentity {
   googleId: string;
@@ -12,10 +13,11 @@ export interface GoogleSignupTokenPayload extends VerifiedGoogleIdentity {
 }
 
 function getGoogleSignupSecret(): string {
-  return (
-    process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_access_secret_replace_in_production_32chars'
-  );
+  return resolveRequiredSecret(['GOOGLE_SIGNUP_SECRET', 'JWT_ACCESS_SECRET'], {
+    devFallback: 'dev_neira_access_secret_replace_in_production_32chars',
+    minLength: 32,
+    label: 'GOOGLE_SIGNUP_SECRET',
+  });
 }
 
 export function getAllowedGoogleClientIds(): string[] {
@@ -37,6 +39,10 @@ export async function verifyGoogleIdToken(
     throw new Error('INVALID_GOOGLE_ID_TOKEN');
   }
 
+  if (allowedClientIds.length === 0) {
+    throw new Error('GOOGLE_CLIENT_IDS_NOT_CONFIGURED');
+  }
+
   const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
   const res = await fetchFn(url, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) {
@@ -50,6 +56,7 @@ export async function verifyGoogleIdToken(
     name?: string;
     picture?: string;
     aud?: string;
+    iss?: string;
     exp?: string;
   };
 
@@ -61,7 +68,15 @@ export async function verifyGoogleIdToken(
     throw new Error('GOOGLE_EMAIL_UNVERIFIED');
   }
 
-  if (allowedClientIds.length > 0 && (!payload.aud || !allowedClientIds.includes(payload.aud))) {
+  if (
+    payload.iss &&
+    payload.iss !== 'accounts.google.com' &&
+    payload.iss !== 'https://accounts.google.com'
+  ) {
+    throw new Error('GOOGLE_ISSUER_MISMATCH');
+  }
+
+  if (!payload.aud || !allowedClientIds.includes(payload.aud)) {
     throw new Error('GOOGLE_AUDIENCE_MISMATCH');
   }
 

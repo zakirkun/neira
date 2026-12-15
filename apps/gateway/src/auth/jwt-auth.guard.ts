@@ -2,12 +2,13 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import jwt from 'jsonwebtoken';
-import type { JwtAccessPayload } from '@neira/contracts';
-import type { RequestWithCorrelation } from '@neira/common';
+import type { AdminAccessContext, JwtAccessPayload } from '@neira/contracts';
+import { resolveRequiredSecret, type RequestWithCorrelation } from '@neira/common';
 import { GatewayRedisService } from '../common/redis.service';
 import { IS_OPTIONAL_AUTH_KEY, IS_PUBLIC_KEY } from './auth.decorators';
 
@@ -21,6 +22,7 @@ export interface VerifiedDeviceAttestation {
 export interface AuthenticatedRequest extends RequestWithCorrelation {
   user?: JwtAccessPayload;
   deviceAttestation?: VerifiedDeviceAttestation;
+  adminAccess?: AdminAccessContext;
 }
 
 export function extractBearerToken(headerValue: string | undefined): string | null {
@@ -59,9 +61,11 @@ export class JwtAuthGuard implements CanActivate {
       });
     }
 
-    const secret =
-      process.env.JWT_ACCESS_SECRET ??
-      'dev_neira_access_secret_replace_in_production_32chars';
+    const secret = resolveRequiredSecret(['JWT_ACCESS_SECRET'], {
+      devFallback: 'dev_neira_access_secret_replace_in_production_32chars',
+      minLength: 32,
+      label: 'JWT_ACCESS_SECRET',
+    });
 
     let decoded: JwtAccessPayload;
     try {
@@ -91,9 +95,31 @@ export class JwtAuthGuard implements CanActivate {
           message: 'Access token has been revoked',
         });
       }
+
+      if (typeof this.redis.getUserRevokedBefore === 'function') {
+        const revokedBefore = await this.redis.getUserRevokedBefore(decoded.sub);
+        if (
+          revokedBefore !== null &&
+          typeof decoded.iat === 'number' &&
+          decoded.iat <= revokedBefore
+        ) {
+          throw new UnauthorizedException({
+            code: 'TOKEN_REVOKED',
+            message: 'Session was revoked; please sign in again',
+          });
+        }
+      }
     } catch (err) {
       if (err instanceof UnauthorizedException) throw err;
-      // Fail-open on transient Redis check error while keeping JWT signature verified
+      // Fail-closed on sensitive mutations when Redis revocation store is unavailable (`GW-08`)
+      const method = (req.method ?? 'GET').toUpperCase();
+      const isMutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+      if (isMutation && process.env.NODE_ENV !== 'test') {
+        throw new ServiceUnavailableException({
+          code: 'AUTH_REVOCATION_STORE_UNAVAILABLE',
+          message: 'Authentication service temporarily unavailable; please retry shortly',
+        });
+      }
     }
 
     req.user = decoded;

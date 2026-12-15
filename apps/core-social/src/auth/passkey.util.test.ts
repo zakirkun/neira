@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
   assertValidEcPublicKeySpki,
+  isValidSignCountProgression,
   parseAndVerifyClientData,
   parseAuthenticatorData,
   verifyPasskeyAssertionSignature,
+  verifyRpIdHash,
 } from './passkey.util';
 
 test('WebAuthn ES256 Passkey clientData, authenticatorData, and ECDSA P-256 signature verify end-to-end', () => {
@@ -101,4 +103,50 @@ test('WebAuthn Ed25519 (COSE -8) Passkey SPKI and assertion verify cleanly', () 
     }),
     true,
   );
+});
+
+test('WebAuthn hardening enforces rpIdHash, origin, crossOrigin, P-256 curve, and signCount=0 replay protection', () => {
+  const validRpHash = createHash('sha256').update('neira.app').digest();
+  assert.equal(verifyRpIdHash(validRpHash, 'neira.app'), true);
+  assert.equal(verifyRpIdHash(validRpHash, 'evil.example'), false);
+
+  // Origin and crossOrigin enforcement
+  const phishingClientData = Buffer.from(
+    JSON.stringify({ type: 'webauthn.get', challenge: 'ch-1', origin: 'https://evil.example' }),
+  ).toString('base64url');
+  assert.throws(
+    () =>
+      parseAndVerifyClientData(phishingClientData, 'webauthn.get', 'ch-1', {
+        expectedRpId: 'neira.app',
+      }),
+    /PASSKEY_ORIGIN_MISMATCH/,
+  );
+
+  const crossOriginData = Buffer.from(
+    JSON.stringify({
+      type: 'webauthn.get',
+      challenge: 'ch-1',
+      origin: 'https://neira.app',
+      crossOrigin: true,
+    }),
+  ).toString('base64url');
+  assert.throws(
+    () =>
+      parseAndVerifyClientData(crossOriginData, 'webauthn.get', 'ch-1', {
+        expectedRpId: 'neira.app',
+      }),
+    /PASSKEY_CROSS_ORIGIN_FORBIDDEN/,
+  );
+
+  // signCount=0 replay when stored counter > 0 must be rejected (WebAuthn §7.2)
+  assert.equal(isValidSignCountProgression(0, 0), true);
+  assert.equal(isValidSignCountProgression(0, 1), true);
+  assert.equal(isValidSignCountProgression(5, 6), true);
+  assert.equal(isValidSignCountProgression(5, 5), false);
+  assert.equal(isValidSignCountProgression(5, 0), false);
+
+  // Non-P-256 EC curve (secp384r1) rejected for ES256
+  const { publicKey: p384Pub } = generateKeyPairSync('ec', { namedCurve: 'secp384r1' });
+  const p384Spki = (p384Pub.export({ format: 'der', type: 'spki' }) as Buffer).toString('base64url');
+  assert.throws(() => assertValidEcPublicKeySpki(p384Spki), /PASSKEY_UNSUPPORTED_EC_CURVE/);
 });

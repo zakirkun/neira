@@ -19,6 +19,20 @@ test('signMediaUploadTicket and verifyMediaUploadTicket validate payload and rej
   const verified = verifyMediaUploadTicket(token, secret);
   assert.equal(verified.videoId, 'vid-1');
   assert.equal(verified.rawObjectKey, 'raw/usr-1/vid-1/source.mp4');
+  assert.ok(verified.jti.startsWith('mut_'));
+
+  const token2 = signMediaUploadTicket(
+    {
+      videoId: 'vid-1',
+      authorId: 'usr-1',
+      rawObjectKey: 'raw/usr-1/vid-1/source.mp4',
+      contentType: 'video/mp4',
+      maxBytes: 1024 * 1024,
+    },
+    600,
+    secret,
+  );
+  assert.notEqual(verifyMediaUploadTicket(token2, secret).jti, verified.jti);
 
   // Tampered signature must fail
   assert.throws(() => verifyMediaUploadTicket(`${token}x`, secret), /INVALID_TICKET_SIGNATURE/);

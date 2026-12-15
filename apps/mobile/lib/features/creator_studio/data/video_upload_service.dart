@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
+import '../../../core/config/env_config.dart';
 import '../../../core/network/dio_client.dart';
 
 class UploadProgress {
@@ -12,7 +14,7 @@ class UploadProgress {
     this.videoId,
   });
 
-  final String stage; // INIT | UPLOADING | COMPLETING | PROCESSING
+  final String stage; // EXPORTING | INIT | UPLOADING | COMPLETING | PROCESSING
   final double progress;
   final String? videoId;
 }
@@ -32,29 +34,70 @@ class VideoUploadService {
     required File file,
     String? caption,
     String visibility = 'PUBLIC',
+    String? soundId,
+    String? originalSoundTitle,
+    String? placeId,
+    String? parentVideoId,
+    String? replyCommentId,
+    String remixType = 'NONE',
+    Map<String, dynamic>? remixMetadata,
+    bool allowComments = true,
+    bool allowDuet = true,
+    bool allowStitch = true,
+    bool allowDownload = true,
     void Function(UploadProgress progress)? onProgress,
     CancelToken? cancelToken,
   }) async {
     final fileSizeBytes = await file.length();
-    onProgress?.call(const UploadProgress(stage: 'INIT', progress: 0.05));
+    final ext = p.extension(file.path).replaceFirst('.', '').toLowerCase();
+    final resolvedExt =
+        (ext == 'mov' || ext == 'webm' || ext == 'mp4') ? ext : 'mp4';
+    final contentType = resolvedExt == 'mov'
+        ? 'video/quicktime'
+        : resolvedExt == 'webm'
+            ? 'video/webm'
+            : 'video/mp4';
+
+    onProgress?.call(const UploadProgress(stage: 'INIT', progress: 0.08));
+
+    final payload = <String, dynamic>{
+      if (caption != null && caption.trim().isNotEmpty)
+        'caption': caption.trim(),
+      'visibility': visibility,
+      'fileExtension': resolvedExt,
+      'contentType': contentType,
+      'fileSizeBytes': fileSizeBytes,
+      'allowComments': allowComments,
+      'allowDuet': allowDuet,
+      'allowStitch': allowStitch,
+      'allowDownload': allowDownload,
+      if (soundId != null && soundId.isNotEmpty) 'soundId': soundId,
+      if (originalSoundTitle != null && originalSoundTitle.trim().isNotEmpty)
+        'originalSoundTitle': originalSoundTitle.trim(),
+      if (placeId != null && placeId.isNotEmpty) 'placeId': placeId,
+      if (parentVideoId != null && parentVideoId.isNotEmpty)
+        'parentVideoId': parentVideoId,
+      if (replyCommentId != null && replyCommentId.isNotEmpty)
+        'replyCommentId': replyCommentId,
+      if (remixType != 'NONE') 'remixType': remixType,
+      if (remixMetadata != null && remixMetadata.isNotEmpty)
+        'remixMetadata': remixMetadata,
+    };
 
     final initRes = await apiDio.post<Map<String, dynamic>>(
       '/videos/upload-init',
-      data: {
-        'caption': caption,
-        'visibility': visibility,
-        'fileExtension': 'mp4',
-        'contentType': 'video/mp4',
-        'fileSizeBytes': fileSizeBytes,
-      },
+      data: payload,
       cancelToken: cancelToken,
     );
 
     final initData = initRes.data!['data'] as Map<String, dynamic>;
     final videoId = initData['videoId'] as String;
-    final uploadUrl = initData['uploadUrl'] as String;
+    final rawUploadUrl = initData['uploadUrl'] as String;
+    final uploadUrl = EnvConfig.resolveGatewayUrl(rawUploadUrl);
 
-    onProgress?.call(UploadProgress(stage: 'UPLOADING', progress: 0.1, videoId: videoId));
+    onProgress?.call(
+      UploadProgress(stage: 'UPLOADING', progress: 0.12, videoId: videoId),
+    );
 
     final stream = file.openRead();
     await _uploadDio.put<void>(
@@ -63,28 +106,36 @@ class VideoUploadService {
       options: Options(
         headers: {
           Headers.contentLengthHeader: fileSizeBytes,
-          Headers.contentTypeHeader: 'video/mp4',
+          Headers.contentTypeHeader: contentType,
         },
       ),
       cancelToken: cancelToken,
       onSendProgress: (sent, total) {
         if (total > 0) {
-          final pct = 0.1 + (sent / total) * 0.8;
+          final pct = 0.12 + (sent / total) * 0.78;
           onProgress?.call(
-            UploadProgress(stage: 'UPLOADING', progress: pct.clamp(0.1, 0.9), videoId: videoId),
+            UploadProgress(
+              stage: 'UPLOADING',
+              progress: pct.clamp(0.12, 0.9),
+              videoId: videoId,
+            ),
           );
         }
       },
     );
 
-    onProgress?.call(UploadProgress(stage: 'COMPLETING', progress: 0.95, videoId: videoId));
+    onProgress?.call(
+      UploadProgress(stage: 'COMPLETING', progress: 0.95, videoId: videoId),
+    );
 
     await apiDio.post<Map<String, dynamic>>(
       '/videos/$videoId/upload-complete',
       cancelToken: cancelToken,
     );
 
-    onProgress?.call(UploadProgress(stage: 'PROCESSING', progress: 1.0, videoId: videoId));
+    onProgress?.call(
+      UploadProgress(stage: 'PROCESSING', progress: 1.0, videoId: videoId),
+    );
     return videoId;
   }
 }

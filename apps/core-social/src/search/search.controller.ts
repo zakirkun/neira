@@ -21,7 +21,7 @@ export class SearchController {
     @Headers('x-user-id') viewerId: string | undefined,
     @Req() req: RequestWithCorrelation,
   ): Promise<ApiResponse<UnifiedSearchResultDto>> {
-    const validTypes: SearchTabType[] = ['top', 'videos', 'users', 'sounds', 'hashtags'];
+    const validTypes: SearchTabType[] = ['top', 'videos', 'users', 'sounds', 'hashtags', 'places'];
     const parsedType = validTypes.includes(type as SearchTabType)
       ? (type as SearchTabType)
       : 'top';

@@ -1,6 +1,9 @@
 import { eq } from 'drizzle-orm';
+import { loadRootEnv, resolveRequiredSecret } from '@neira/common';
 import { DEFAULT_SEED_MENUS, PERMISSIONS, type PermissionCode } from '@neira/contracts';
 import { adminDb, adminDbPool } from './client';
+
+loadRootEnv();
 import {
   adminUserRoles,
   adminUsers,
@@ -177,17 +180,28 @@ async function seed() {
   }
 
   // Seed default Super Admin & Moderator accounts idempotently
+  const adminPassword = resolveRequiredSecret(['ADMIN_SEED_PASSWORD'], {
+    devFallback: 'NeiraAdmin#2026!',
+    minLength: 10,
+    label: 'ADMIN_SEED_PASSWORD',
+  });
+  const modPassword = resolveRequiredSecret(['ADMIN_MOD_SEED_PASSWORD'], {
+    devFallback: 'NeiraMod#2026!',
+    minLength: 10,
+    label: 'ADMIN_MOD_SEED_PASSWORD',
+  });
+
   const seedStaff = [
     {
       email: process.env.ADMIN_SEED_EMAIL ?? 'ops@neira.app',
-      password: process.env.ADMIN_SEED_PASSWORD ?? 'NeiraAdmin#2026!',
+      password: adminPassword,
       fullName: 'Neira Super Admin',
       isSuperAdmin: true,
       roleCode: 'super_admin',
     },
     {
       email: 'mod@neira.app',
-      password: process.env.ADMIN_MOD_SEED_PASSWORD ?? 'NeiraMod#2026!',
+      password: modPassword,
       fullName: 'Banda Trust Moderator',
       isSuperAdmin: false,
       roleCode: 'moderator',

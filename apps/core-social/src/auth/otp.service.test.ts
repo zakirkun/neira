@@ -65,4 +65,58 @@ test('OtpService requests WhatsApp OTP, enforces resend cooldown, and issues sig
     () => verifyOtpVerificationToken(verified.otpVerificationToken, '+6289999999999'),
     /OTP_PHONE_MISMATCH/,
   );
+
+  // Mismatched purpose rejected
+  assert.throws(
+    () =>
+      verifyOtpVerificationToken(
+        verified.otpVerificationToken,
+        '+6281234567890',
+        undefined,
+        undefined,
+        'PASSWORD_RESET',
+      ),
+    /OTP_PURPOSE_MISMATCH/,
+  );
+
+  // Single-use token consumption succeeds once and blocks replay
+  await service.consumeOtpVerificationToken(
+    verified.otpVerificationToken,
+    '+6281234567890',
+    'REGISTER',
+  );
+  await assert.rejects(
+    () =>
+      service.consumeOtpVerificationToken(
+        verified.otpVerificationToken,
+        '+6281234567890',
+        'REGISTER',
+      ),
+    /OTP_TOKEN_ALREADY_USED/,
+  );
+});
+
+test('OtpService rolls back OTP and cooldown keys if WhatsApp delivery fails', async () => {
+  const redis = createMemoryRedis();
+  const service = new OtpService(redis);
+
+  await assert.rejects(
+    () =>
+      service.requestOtp('0812-0000-1111', 'REGISTER', {
+        checkPhoneRegistered: async () => false,
+        sendWhatsAppOtp: async () => {
+          throw new Error('WA_OFFLINE');
+        },
+        codeGenerator: () => '123456',
+      }),
+    /WA_OFFLINE/,
+  );
+
+  // Cooldown must be rolled back so immediate retry succeeds instead of 429 lockout
+  const retry = await service.requestOtp('0812-0000-1111', 'REGISTER', {
+    checkPhoneRegistered: async () => false,
+    sendWhatsAppOtp: async () => undefined,
+    codeGenerator: () => '654321',
+  });
+  assert.equal(retry.phone, '+6281200001111');
 });

@@ -1,16 +1,40 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/dio_client.dart';
 import '../../security/data/security_repository.dart';
 import '../data/auth_repository.dart';
 import '../domain/auth_models.dart';
 
 class AuthController extends Notifier<AuthState> {
+  StreamSubscription<void>? _expirySub;
+
   @override
-  AuthState build() => const AuthState();
+  AuthState build() {
+    _expirySub?.cancel();
+    final bus = ref.watch(sessionExpiryBusProvider);
+    _expirySub = bus.stream.listen((_) {
+      if (state.isAuthenticated) {
+        state = const AuthState(
+          errorMessage: 'Your session expired. Please sign in again.',
+        );
+      }
+    });
+    ref.onDispose(() {
+      _expirySub?.cancel();
+      _expirySub = null;
+    });
+    return const AuthState();
+  }
 
   void setRestoredUser(NeiraUser? user) {
     if (user == null) return;
     state = AuthState(user: user, isLoading: false);
+  }
+
+  void updateUser(NeiraUser user) {
+    state = state.copyWith(user: user, clearError: true);
   }
 
   Future<OtpRequestResult?> requestWhatsAppOtp({
@@ -131,6 +155,7 @@ class AuthController extends Notifier<AuthState> {
     required String password,
     String? email,
     String? avatarUrl,
+    String? dateOfBirth,
     String? googleSignupToken,
     String? captchaToken,
   }) async {
@@ -144,6 +169,7 @@ class AuthController extends Notifier<AuthState> {
             password: password,
             email: email,
             avatarUrl: avatarUrl,
+            dateOfBirth: dateOfBirth,
             googleSignupToken: googleSignupToken,
             captchaToken: captchaToken,
           );

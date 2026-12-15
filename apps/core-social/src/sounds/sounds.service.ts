@@ -52,7 +52,7 @@ export class SoundsService {
         .where(
           and(
             eq(savedSounds.userId, params.viewerId),
-            inArray(sounds.id, rows.map((r) => r.sound.id)),
+            inArray(savedSounds.soundId, rows.map((r) => r.sound.id)),
           ),
         );
       saved.forEach((s) => savedSet.add(s.soundId));
@@ -65,7 +65,7 @@ export class SoundsService {
       sourceVideoId: r.sound.sourceVideoId,
       title: r.sound.title,
       artistName: r.sound.artistName,
-      audioUrl: r.sound.audioUrl,
+      audioUrl: r.sound.status === 'ACTIVE' ? r.sound.audioUrl : null,
       coverUrl: r.sound.coverUrl,
       waveformPeaks: r.sound.waveformPeaks ?? [],
       durationMs: r.sound.durationMs,
@@ -106,7 +106,7 @@ export class SoundsService {
       sourceVideoId: row.sound.sourceVideoId,
       title: row.sound.title,
       artistName: row.sound.artistName,
-      audioUrl: row.sound.audioUrl,
+      audioUrl: row.sound.status === 'ACTIVE' ? row.sound.audioUrl : null,
       coverUrl: row.sound.coverUrl,
       waveformPeaks: row.sound.waveformPeaks ?? [],
       durationMs: row.sound.durationMs,

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { OptionalAuth, RateLimit } from '../auth/auth.decorators';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
@@ -35,6 +35,30 @@ export class VideosFeedGatewayController {
       target: 'core-social',
       path: `/internal/videos/${encodeURIComponent(id)}`,
       method: 'GET',
+    });
+  }
+
+  @Patch('videos/:id')
+  updateVideo(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: `/internal/videos/${encodeURIComponent(id)}`,
+      method: 'PATCH',
+      body,
+    });
+  }
+
+  @Delete('videos/:id')
+  deleteVideo(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'core-social',
+      path: `/internal/videos/${encodeURIComponent(id)}`,
+      method: 'DELETE',
     });
   }
 

@@ -1,6 +1,5 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { createServiceLogger } from '@neira/common';
 import { HealthController } from './health/health.controller';
 import { AdminRedisService } from './common/admin-redis.service';
 import { AdminRabbitMqService } from './common/admin-rabbitmq.service';
@@ -29,24 +28,21 @@ import { AdminRbacController } from './admin.controller';
   ],
 })
 export class AppModule implements OnModuleInit {
-  private readonly logger = createServiceLogger('admin-rbac-service');
-
   constructor(
     private readonly rabbitmq: AdminRabbitMqService,
     private readonly opsService: OpsService,
+    private readonly moderationService: ModerationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
     if (process.env.DISABLE_RABBITMQ === 'true') return;
-    try {
-      await this.rabbitmq.subscribeOpsEvents({
-        onTranscodeRequested: (p) => this.opsService.recordTranscodeRequested(p),
-        onTranscodeStarted: (p) => this.opsService.recordTranscodeStarted(p),
-        onTranscodeCompleted: (p) => this.opsService.recordTranscodeCompleted(p),
-        onTranscodeFailed: (p) => this.opsService.recordTranscodeFailed(p),
-      });
-    } catch (err) {
-      this.logger.warn({ err }, 'Admin RabbitMQ ops subscription deferred (broker unavailable)');
-    }
+    this.rabbitmq.registerOpsEvents({
+      onTranscodeRequested: (p) => this.opsService.recordTranscodeRequested(p),
+      onTranscodeStarted: (p) => this.opsService.recordTranscodeStarted(p),
+      onTranscodeCompleted: (p) => this.opsService.recordTranscodeCompleted(p),
+      onTranscodeFailed: (p) => this.opsService.recordTranscodeFailed(p),
+      onReportCreated: (p) => this.moderationService.ingestReportCreatedEvent(p),
+    });
+    await this.rabbitmq.startRegisteredSubscriptions();
   }
 }

@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Neira Mobile</string>
+	<string>Neira</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,6 +28,21 @@
 	<true/>
 	<key>NSContactsUsageDescription</key>
 	<string>Neira hashes phone numbers locally with SHA-256 to help you discover friends who are already on Neira.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Neira needs camera access so you can record short videos, Duets, and Stitches.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Neira needs microphone access to record audio and voiceovers for your videos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Neira needs access to your photo library to import video clips and profile avatars.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Neira saves exported or downloaded videos to your photo library when requested.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Neira uses your approximate location when enabled to show nearby Banda Neira &amp; regional places.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

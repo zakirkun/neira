@@ -16,7 +16,11 @@ class FeedRepository {
     String? cursor,
     int limit = 10,
   }) async {
-    final endpoint = tab == FeedTab.following ? '/feed/following' : '/feed/fyp';
+    final endpoint = switch (tab) {
+      FeedTab.following => '/feed/following',
+      FeedTab.forYou => '/feed/fyp',
+      FeedTab.places => '/feed/places',
+    };
     final res = await _dio.get<Map<String, dynamic>>(
       endpoint,
       queryParameters: {
@@ -31,12 +35,18 @@ class FeedRepository {
 
     return FeedPageResult(
       items: rawItems
-          .cast<Map<String, dynamic>>()
+          .whereType<Map<String, dynamic>>()
           .map(VideoFeedItem.fromJson)
           .toList(),
       nextCursor: pagination['nextCursor'] as String?,
       hasMore: pagination['hasMore'] as bool? ?? false,
     );
+  }
+
+  Future<VideoFeedItem> fetchVideoById(String videoId) async {
+    final res = await _dio.get<Map<String, dynamic>>('/videos/$videoId');
+    final data = res.data?['data'] as Map<String, dynamic>;
+    return VideoFeedItem.fromJson(data);
   }
 }
 

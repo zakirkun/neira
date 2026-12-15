@@ -31,6 +31,7 @@ import {
   parseWithSchema,
   signAdminToken,
   verifyAdminPassword,
+  type AdminJwtPayload,
 } from '../common/admin-security.util';
 import { AuditService } from '../audit/audit.service';
 import { buildHierarchicalMenuTree } from './rbac.util';
@@ -239,13 +240,60 @@ export class AdminAuthService {
     }));
   }
 
+  async isTokenRevoked(jti: string): Promise<boolean> {
+    return this.redis.isAdminJtiRevoked(jti);
+  }
+
+  async logout(
+    jwtPayload: AdminJwtPayload | undefined,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<{ loggedOut: true }> {
+    if (jwtPayload?.jti) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remaining = (jwtPayload.exp ?? nowSec + 3600) - nowSec;
+      await this.redis.revokeAdminJti(jwtPayload.jti, Math.max(60, remaining));
+    }
+    if (jwtPayload?.sub) {
+      await this.redis.invalidateAdminAccess(jwtPayload.sub);
+      await this.audit.record({
+        adminUserId: jwtPayload.sub,
+        action: 'ADMIN_LOGOUT',
+        targetType: 'ADMIN_USER',
+        targetId: jwtPayload.sub,
+        ipAddress: meta?.ipAddress,
+        userAgent: meta?.userAgent,
+      });
+    }
+    return { loggedOut: true };
+  }
+
   async createStaff(
-    actorId: string,
+    actor: AdminAccessContext,
     rawBody: unknown,
     meta?: { ipAddress?: string; userAgent?: string },
   ): Promise<AdminStaffSummaryDto> {
     const dto = parseWithSchema(createStaffSchema, rawBody);
     const email = dto.email.toLowerCase();
+
+    // Prevent vertical privilege escalation by non-super-admins
+    if (dto.isSuperAdmin && !actor.admin.isSuperAdmin) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_REQUIRED',
+        message: 'Only Super Admins can create Super Admin accounts',
+      });
+    }
+    if (!actor.admin.isSuperAdmin && dto.roleIds.length > 0) {
+      const requestedRoles = await adminDb
+        .select({ id: roles.id, code: roles.code, isSystem: roles.isSystem })
+        .from(roles)
+        .where(inArray(roles.id, dto.roleIds));
+      if (requestedRoles.some((r) => r.code === 'super_admin')) {
+        throw new ForbiddenException({
+          code: 'SUPER_ADMIN_REQUIRED',
+          message: 'Only Super Admins can assign the super_admin role',
+        });
+      }
+    }
 
     const existing = await adminDb
       .select({ id: adminUsers.id })
@@ -280,7 +328,7 @@ export class AdminAuthService {
     }
 
     await this.audit.record({
-      adminUserId: actorId,
+      adminUserId: actor.admin.id,
       action: 'ADMIN_STAFF_CREATED',
       targetType: 'ADMIN_USER',
       targetId: created.id,
@@ -294,7 +342,7 @@ export class AdminAuthService {
   }
 
   async assignStaffRoles(
-    actorId: string,
+    actor: AdminAccessContext,
     staffId: string,
     rawBody: unknown,
     meta?: { ipAddress?: string; userAgent?: string },
@@ -309,6 +357,27 @@ export class AdminAuthService {
 
     if (!target) {
       throw new NotFoundException({ code: 'STAFF_NOT_FOUND', message: 'Staff account not found' });
+    }
+
+    if (!actor.admin.isSuperAdmin) {
+      if (target.isSuperAdmin) {
+        throw new ForbiddenException({
+          code: 'SUPER_ADMIN_REQUIRED',
+          message: 'Only Super Admins can modify Super Admin role assignments',
+        });
+      }
+      if (dto.roleIds.length > 0) {
+        const requestedRoles = await adminDb
+          .select({ code: roles.code })
+          .from(roles)
+          .where(inArray(roles.id, dto.roleIds));
+        if (requestedRoles.some((r) => r.code === 'super_admin')) {
+          throw new ForbiddenException({
+            code: 'SUPER_ADMIN_REQUIRED',
+            message: 'Only Super Admins can assign the super_admin role',
+          });
+        }
+      }
     }
 
     const prevRoles = await adminDb
@@ -328,7 +397,7 @@ export class AdminAuthService {
 
     await this.redis.invalidateAdminAccess(staffId);
     await this.audit.record({
-      adminUserId: actorId,
+      adminUserId: actor.admin.id,
       action: 'ADMIN_STAFF_ROLES_UPDATED',
       targetType: 'ADMIN_USER',
       targetId: staffId,

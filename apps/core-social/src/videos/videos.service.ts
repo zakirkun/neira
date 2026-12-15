@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   MAX_UPLOAD_SIZE_BYTES,
@@ -24,6 +24,7 @@ import {
   hashtags,
   places,
   sounds,
+  userBlocks,
   users,
   videoHashtags,
   videoLikes,
@@ -32,9 +33,11 @@ import {
 import { extractHashtags } from '../engagement/hashtag-parser.util';
 import { validateRemixRequest } from './remix.util';
 import { parseWithSchema } from '../auth/auth.validation';
+import { AccessControlService } from '../common/access-control.service';
 import { RedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
 import { RabbitMqService } from '../common/rabbitmq.service';
+import { CounterSyncService } from '../engagement/counter-sync.service';
 import {
   applyAuthorDiversityGuard,
   decodeFeedCursor,
@@ -46,7 +49,7 @@ const uploadInitSchema = z.object({
   caption: z.string().max(2200).optional(),
   visibility: z.enum(['PUBLIC', 'FOLLOWERS', 'PRIVATE']).default('PUBLIC'),
   fileExtension: z.enum(['mp4', 'mov', 'webm']).default('mp4'),
-  contentType: z.string().default('video/mp4'),
+  contentType: z.enum(['video/mp4', 'video/quicktime', 'video/webm']).default('video/mp4'),
   fileSizeBytes: z.number().int().positive().max(MAX_UPLOAD_SIZE_BYTES),
   soundId: z.string().uuid().optional(),
   placeId: z.string().uuid().optional(),
@@ -62,6 +65,15 @@ const uploadInitSchema = z.object({
   originalSoundTitle: z.string().max(200).optional(),
 });
 
+const updateVideoSchema = z.object({
+  caption: z.string().max(2200).nullable().optional(),
+  visibility: z.enum(['PUBLIC', 'FOLLOWERS', 'PRIVATE']).optional(),
+  allowComments: z.boolean().optional(),
+  allowDuet: z.boolean().optional(),
+  allowStitch: z.boolean().optional(),
+  allowDownload: z.boolean().optional(),
+});
+
 const VIDEO_META_TTL_SEC = 600;
 
 @Injectable()
@@ -70,6 +82,8 @@ export class VideosService {
     private readonly storage: StorageService,
     private readonly redis: RedisService,
     private readonly rabbitmq: RabbitMqService,
+    private readonly accessControl: AccessControlService,
+    private readonly counterSync: CounterSyncService,
   ) {}
 
   async initUpload(authorId: string, rawBody: unknown): Promise<UploadInitResponseDto> {
@@ -154,10 +168,18 @@ export class VideosService {
     }
 
     if (dto.remixType === 'VIDEO_REPLY' && dto.replyCommentId) {
-      await socialDb
-        .update(comments)
-        .set({ videoReplyId: created.id })
-        .where(eq(comments.id, dto.replyCommentId));
+      // Validate comment exists (do not attach comments.videoReplyId until transcode publishes!)
+      const [targetComment] = await socialDb
+        .select({ id: comments.id })
+        .from(comments)
+        .where(and(eq(comments.id, dto.replyCommentId), isNull(comments.deletedAt)))
+        .limit(1);
+      if (!targetComment) {
+        throw new BadRequestException({
+          code: 'INVALID_REPLY_COMMENT',
+          message: 'Target comment for video reply does not exist',
+        });
+      }
     }
 
     const expiresInSec = 600;
@@ -210,7 +232,13 @@ export class VideosService {
         message: 'Raw video object has not been uploaded to storage yet',
       });
     }
-    if (head.sizeBytes && head.sizeBytes > MAX_UPLOAD_SIZE_BYTES) {
+    if (!head.sizeBytes || head.sizeBytes <= 0) {
+      throw new BadRequestException({
+        code: 'EMPTY_UPLOAD_FILE',
+        message: 'Uploaded raw video file cannot be empty',
+      });
+    }
+    if (head.sizeBytes > MAX_UPLOAD_SIZE_BYTES) {
       throw new BadRequestException({
         code: 'FILE_TOO_LARGE',
         message: `Uploaded file exceeds maximum allowed size of ${MAX_UPLOAD_SIZE_BYTES} bytes`,
@@ -297,7 +325,17 @@ export class VideosService {
 
   async handleTranscodeCompleted(payload: MediaTranscodeCompletedPayload): Promise<void> {
     const [existing] = await socialDb
-      .select({ id: videos.id, authorId: videos.authorId, soundId: videos.soundId, status: videos.status })
+      .select({
+        id: videos.id,
+        authorId: videos.authorId,
+        soundId: videos.soundId,
+        status: videos.status,
+        visibility: videos.visibility,
+        allowDownload: videos.allowDownload,
+        remixType: videos.remixType,
+        replyCommentId: videos.replyCommentId,
+        remixMetadata: videos.remixMetadata,
+      })
       .from(videos)
       .where(eq(videos.id, payload.videoId))
       .limit(1);
@@ -312,12 +350,18 @@ export class VideosService {
         .where(eq(users.id, existing.authorId))
         .limit(1);
 
-      const [createdSound] = await socialDb
+      const meta = (existing.remixMetadata ?? {}) as Record<string, unknown>;
+      const soundTitle =
+        typeof meta.originalSoundTitle === 'string' && meta.originalSoundTitle.trim().length > 0
+          ? meta.originalSoundTitle.trim().slice(0, 200)
+          : `Original Sound - @${author?.username ?? 'neira'}`;
+
+      const insertedSounds = await socialDb
         .insert(sounds)
         .values({
           creatorId: existing.authorId,
           sourceVideoId: existing.id,
-          title: `Original Sound - @${author?.username ?? 'neira'}`,
+          title: soundTitle,
           artistName: author?.displayName ?? 'Neira Creator',
           audioUrl: payload.extractedAudio.audioUrl,
           coverUrl: author?.avatarUrl ?? payload.posterUrl,
@@ -326,32 +370,82 @@ export class VideosService {
           isOriginal: true,
           usageCount: 1,
         })
+        .onConflictDoNothing({ target: sounds.sourceVideoId })
         .returning({ id: sounds.id });
 
-      resolvedSoundId = createdSound.id;
+      if (insertedSounds.length > 0) {
+        resolvedSoundId = insertedSounds[0].id;
+      } else {
+        const [existingSound] = await socialDb
+          .select({ id: sounds.id })
+          .from(sounds)
+          .where(eq(sounds.sourceVideoId, existing.id))
+          .limit(1);
+        resolvedSoundId = existingSound?.id ?? null;
+      }
     }
 
     const aspectRatio = payload.height > 0 ? Number((payload.width / payload.height).toFixed(4)) : 0.5625;
+    const nextStatus = existing.status === 'REMOVED' ? 'REMOVED' : 'PUBLISHED';
 
-    await socialDb
-      .update(videos)
-      .set({
-        status: existing.status === 'REMOVED' ? 'REMOVED' : 'PUBLISHED',
-        soundId: resolvedSoundId,
-        hlsMasterUrl: payload.hlsMasterUrl,
-        mp4FallbackUrl: payload.mp4FallbackUrl ?? null,
-        posterUrl: payload.posterUrl,
-        animatedPreviewUrl: payload.animatedPreviewUrl,
-        thumbhash: payload.thumbhash,
-        durationMs: payload.durationMs,
-        width: payload.width,
-        height: payload.height,
-        aspectRatio,
-        publishedAt: new Date(),
-      })
-      .where(eq(videos.id, payload.videoId));
+    await socialDb.transaction(async (tx) => {
+      await tx
+        .update(videos)
+        .set({
+          status: nextStatus,
+          soundId: resolvedSoundId,
+          hlsMasterUrl: payload.hlsMasterUrl,
+          mp4FallbackUrl: payload.mp4FallbackUrl ?? null,
+          posterUrl: payload.posterUrl,
+          animatedPreviewUrl: payload.animatedPreviewUrl,
+          thumbhash: payload.thumbhash,
+          durationMs: payload.durationMs,
+          width: payload.width,
+          height: payload.height,
+          aspectRatio,
+          publishedAt: new Date(),
+        })
+        .where(eq(videos.id, payload.videoId));
+
+      // Attach videoReplyId to the target comment strictly upon PUBLISHED transition
+      if (nextStatus === 'PUBLISHED' && existing.remixType === 'VIDEO_REPLY' && existing.replyCommentId) {
+        await tx
+          .update(comments)
+          .set({ videoReplyId: existing.id })
+          .where(and(eq(comments.id, existing.replyCommentId), isNull(comments.deletedAt)));
+      }
+    });
 
     await this.redis.del(`video:meta:${payload.videoId}`).catch(() => undefined);
+
+    // Sync Gateway Media Proxy enforcement flags for non-public / non-downloadable videos
+    if (existing.visibility !== 'PUBLIC' || nextStatus === 'REMOVED') {
+      await this.redis.set(`video:blocked:${payload.videoId}`, '1', 30 * 86400).catch(() => undefined);
+    } else {
+      await this.redis.del(`video:blocked:${payload.videoId}`).catch(() => undefined);
+    }
+    if (!existing.allowDownload) {
+      await this.redis.set(`video:nodownload:${payload.videoId}`, '1', 30 * 86400).catch(() => undefined);
+    } else {
+      await this.redis.del(`video:nodownload:${payload.videoId}`).catch(() => undefined);
+    }
+
+    // Notify author in real time over Gateway Socket.IO fanout (`video.ready`)
+    if (nextStatus === 'PUBLISHED') {
+      await this.redis
+        .publishWsFanout({
+          targetUserId: existing.authorId,
+          event: 'video.ready',
+          data: {
+            videoId: payload.videoId,
+            status: 'PUBLISHED',
+            hlsMasterUrl: payload.hlsMasterUrl,
+            posterUrl: payload.posterUrl,
+            durationMs: payload.durationMs,
+          },
+        })
+        .catch(() => undefined);
+    }
   }
 
   async handleTranscodeFailed(payload: MediaTranscodeFailedPayload): Promise<void> {
@@ -363,22 +457,177 @@ export class VideosService {
     await this.redis.del(`video:meta:${payload.videoId}`).catch(() => undefined);
   }
 
-  async getVideoById(videoId: string): Promise<VideoFeedItemDto> {
-    const cached = await this.redis.get(`video:meta:${videoId}`).catch(() => null);
-    if (cached) {
-      return JSON.parse(cached) as VideoFeedItemDto;
+  async getVideoById(videoId: string, viewerId?: string): Promise<VideoFeedItemDto> {
+    // Only read shared public cache for unauthenticated public video lookups
+    if (!viewerId) {
+      const cached = await this.redis.get(`video:meta:${videoId}`).catch(() => null);
+      if (cached) {
+        return JSON.parse(cached) as VideoFeedItemDto;
+      }
     }
 
-    const items = await this.hydrateVideos([videoId]);
+    const [videoRow] = await socialDb
+      .select({
+        id: videos.id,
+        authorId: videos.authorId,
+        status: videos.status,
+        visibility: videos.visibility,
+        deletedAt: videos.deletedAt,
+      })
+      .from(videos)
+      .where(eq(videos.id, videoId))
+      .limit(1);
+
+    if (!videoRow || videoRow.deletedAt) {
+      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
+    }
+
+    const isAuthor = Boolean(viewerId && viewerId === videoRow.authorId);
+
+    // Block non-published videos from non-authors (and removed videos from everyone)
+    if (videoRow.status === 'REMOVED' || (!isAuthor && videoRow.status !== 'PUBLISHED')) {
+      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
+    }
+
+    if (!isAuthor) {
+      if (videoRow.visibility === 'PRIVATE') {
+        throw new ForbiddenException({
+          code: 'VIDEO_PRIVATE',
+          message: 'This video is private',
+        });
+      }
+
+      if (viewerId) {
+        const [blocked] = await socialDb
+          .select({ blockerId: userBlocks.blockerId })
+          .from(userBlocks)
+          .where(
+            or(
+              and(eq(userBlocks.blockerId, viewerId), eq(userBlocks.blockedId, videoRow.authorId)),
+              and(eq(userBlocks.blockerId, videoRow.authorId), eq(userBlocks.blockedId, viewerId)),
+            ),
+          )
+          .limit(1);
+        if (blocked) {
+          throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
+        }
+      }
+
+      if (videoRow.visibility === 'FOLLOWERS') {
+        if (!viewerId) {
+          throw new ForbiddenException({
+            code: 'VIDEO_FOLLOWERS_ONLY',
+            message: 'Sign in and follow this creator to view this video',
+          });
+        }
+        const [follow] = await socialDb
+          .select({ followerId: follows.followerId })
+          .from(follows)
+          .where(
+            and(
+              eq(follows.followerId, viewerId),
+              eq(follows.followingId, videoRow.authorId),
+              eq(follows.status, 'ACTIVE'),
+            ),
+          )
+          .limit(1);
+        if (!follow) {
+          throw new ForbiddenException({
+            code: 'VIDEO_FOLLOWERS_ONLY',
+            message: 'Only approved followers can view this video',
+          });
+        }
+      }
+    }
+
+    const items = await this.hydrateVideos([videoId], viewerId);
     if (items.length === 0) {
       throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
     }
 
-    await this.redis
-      .set(`video:meta:${videoId}`, JSON.stringify(items[0]), VIDEO_META_TTL_SEC)
-      .catch(() => undefined);
+    if (!viewerId && videoRow.status === 'PUBLISHED' && videoRow.visibility === 'PUBLIC') {
+      await this.redis
+        .set(`video:meta:${videoId}`, JSON.stringify(items[0]), VIDEO_META_TTL_SEC)
+        .catch(() => undefined);
+    }
 
     return items[0];
+  }
+
+  async updateVideo(
+    authorId: string,
+    videoId: string,
+    rawBody: unknown,
+  ): Promise<VideoFeedItemDto> {
+    const dto = parseWithSchema(updateVideoSchema, rawBody ?? {});
+    const [existing] = await socialDb
+      .select({ id: videos.id, authorId: videos.authorId, deletedAt: videos.deletedAt })
+      .from(videos)
+      .where(eq(videos.id, videoId))
+      .limit(1);
+
+    if (!existing || existing.deletedAt) {
+      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
+    }
+    if (existing.authorId !== authorId) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not owner of this video' });
+    }
+
+    const [updated] = await socialDb
+      .update(videos)
+      .set({
+        ...(dto.caption !== undefined ? { caption: dto.caption } : {}),
+        ...(dto.visibility !== undefined ? { visibility: dto.visibility } : {}),
+        ...(dto.allowComments !== undefined ? { allowComments: dto.allowComments } : {}),
+        ...(dto.allowDuet !== undefined ? { allowDuet: dto.allowDuet } : {}),
+        ...(dto.allowStitch !== undefined ? { allowStitch: dto.allowStitch } : {}),
+        ...(dto.allowDownload !== undefined ? { allowDownload: dto.allowDownload } : {}),
+      })
+      .where(eq(videos.id, videoId))
+      .returning({ visibility: videos.visibility, allowDownload: videos.allowDownload });
+
+    await this.redis.del(`video:meta:${videoId}`).catch(() => undefined);
+    if (updated) {
+      if (updated.visibility !== 'PUBLIC') {
+        await this.redis.set(`video:blocked:${videoId}`, '1', 30 * 86400).catch(() => undefined);
+      } else {
+        await this.redis.del(`video:blocked:${videoId}`).catch(() => undefined);
+      }
+      if (!updated.allowDownload) {
+        await this.redis.set(`video:nodownload:${videoId}`, '1', 30 * 86400).catch(() => undefined);
+      } else {
+        await this.redis.del(`video:nodownload:${videoId}`).catch(() => undefined);
+      }
+    }
+
+    return this.getVideoById(videoId, authorId);
+  }
+
+  async deleteVideo(authorId: string, videoId: string): Promise<{ deleted: true; id: string }> {
+    const [existing] = await socialDb
+      .select({ id: videos.id, authorId: videos.authorId, deletedAt: videos.deletedAt })
+      .from(videos)
+      .where(eq(videos.id, videoId))
+      .limit(1);
+
+    if (!existing || existing.deletedAt) {
+      throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
+    }
+    if (existing.authorId !== authorId) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not owner of this video' });
+    }
+
+    await socialDb
+      .update(videos)
+      .set({ status: 'REMOVED', deletedAt: new Date() })
+      .where(eq(videos.id, videoId));
+
+    await Promise.all([
+      this.redis.del(`video:meta:${videoId}`).catch(() => undefined),
+      this.redis.set(`video:blocked:${videoId}`, '1', 30 * 86400).catch(() => undefined),
+    ]);
+
+    return { deleted: true, id: videoId };
   }
 
   async getVideoRemixes(
@@ -518,7 +767,7 @@ export class VideosService {
   async hydrateVideos(videoIds: string[], viewerId?: string): Promise<VideoFeedItemDto[]> {
     if (videoIds.length === 0) return [];
 
-    const [rows, likedRows, bookmarkedRows] = await Promise.all([
+    const [rows, likedRows, bookmarkedRows, blockedIds, pendingDeltas] = await Promise.all([
       socialDb
         .select({
           video: videos,
@@ -537,6 +786,7 @@ export class VideosService {
             audioUrl: sounds.audioUrl,
             coverUrl: sounds.coverUrl,
             durationMs: sounds.durationMs,
+            status: sounds.status,
           },
           place: {
             id: places.id,
@@ -562,13 +812,39 @@ export class VideosService {
             .from(bookmarks)
             .where(and(eq(bookmarks.userId, viewerId), inArray(bookmarks.videoId, videoIds)))
         : Promise.resolve([]),
+      this.accessControl.getBlockedUserIds(viewerId),
+      this.counterSync.getPendingDeltas(videoIds),
     ]);
+
+    const followersOnlyAuthors = Array.from(
+      new Set(
+        rows
+          .filter((r) => r.video.visibility === 'FOLLOWERS' && r.video.authorId !== viewerId)
+          .map((r) => r.video.authorId),
+      ),
+    );
+    const activeFollowingSet =
+      viewerId && followersOnlyAuthors.length > 0
+        ? await this.accessControl.getActiveFollowingSet(viewerId, followersOnlyAuthors)
+        : new Set<string>();
 
     const likedSet = new Set(likedRows.map((r) => r.videoId));
     const bookmarkedSet = new Set(bookmarkedRows.map((r) => r.videoId));
 
     const byId = new Map<string, VideoFeedItemDto>();
     for (const r of rows) {
+      const isAuthor = Boolean(viewerId && viewerId === r.video.authorId);
+      if (r.video.deletedAt || r.video.status === 'REMOVED') continue;
+      if (!isAuthor) {
+        if (r.video.status !== 'PUBLISHED') continue;
+        if (blockedIds.has(r.video.authorId)) continue;
+        if (r.video.visibility === 'PRIVATE') continue;
+        if (r.video.visibility === 'FOLLOWERS' && !activeFollowingSet.has(r.video.authorId)) {
+          continue;
+        }
+      }
+
+      const delta = pendingDeltas.get(r.video.id);
       byId.set(r.video.id, {
         id: r.video.id,
         caption: r.video.caption,
@@ -589,15 +865,25 @@ export class VideosService {
         allowDuet: r.video.allowDuet,
         allowStitch: r.video.allowStitch,
         allowDownload: r.video.allowDownload,
-        viewsCount: r.video.viewsCount,
-        likesCount: r.video.likesCount,
-        commentsCount: r.video.commentsCount,
-        bookmarksCount: r.video.bookmarksCount,
-        sharesCount: r.video.sharesCount,
+        viewsCount: Math.max(0, r.video.viewsCount + (delta?.views ?? 0)),
+        likesCount: Math.max(0, r.video.likesCount + (delta?.likes ?? 0)),
+        commentsCount: Math.max(0, r.video.commentsCount + (delta?.comments ?? 0)),
+        bookmarksCount: Math.max(0, r.video.bookmarksCount + (delta?.bookmarks ?? 0)),
+        sharesCount: Math.max(0, r.video.sharesCount + (delta?.shares ?? 0)),
         hasLiked: likedSet.has(r.video.id),
         hasBookmarked: bookmarkedSet.has(r.video.id),
         author: r.author,
-        sound: r.sound?.id ? r.sound : null,
+        sound: r.sound?.id
+          ? {
+              id: r.sound.id,
+              title: r.sound.title,
+              artistName: r.sound.artistName,
+              audioUrl: r.sound.status === 'ACTIVE' ? r.sound.audioUrl : null,
+              coverUrl: r.sound.coverUrl,
+              durationMs: r.sound.durationMs,
+              status: r.sound.status as 'ACTIVE' | 'MUTED' | 'REMOVED',
+            }
+          : null,
         place: r.place?.id ? r.place : null,
         publishedAt: r.video.publishedAt ? r.video.publishedAt.toISOString() : null,
         createdAt: r.video.createdAt.toISOString(),

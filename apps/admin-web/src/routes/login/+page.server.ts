@@ -1,4 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import type { AdminLoginResponseDto } from '@neira/contracts';
 import {
   ADMIN_SESSION_COOKIE,
@@ -13,11 +14,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   }
   return {
     nextPath: url.searchParams.get('next') ?? '/admin',
+    isDev: process.env.NODE_ENV === 'development',
   };
 };
 
 export const actions: Actions = {
-  default: async ({ request, cookies }) => {
+  default: async ({ request, cookies, url }) => {
     const formData = await request.formData();
     const email = String(formData.get('email') ?? '').trim();
     const password = String(formData.get('password') ?? '');
@@ -33,11 +35,16 @@ export const actions: Actions = {
         body: { email, password },
       });
 
+      const isHttps =
+        url.protocol === 'https:' ||
+        request.headers.get('x-forwarded-proto') === 'https' ||
+        env.ADMIN_COOKIE_SECURE === 'true';
+
       cookies.set(ADMIN_SESSION_COOKIE, loginRes.accessToken, {
         path: '/',
         httpOnly: true,
         sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
+        secure: isHttps,
         maxAge: loginRes.expiresInSec,
       });
     } catch (err) {

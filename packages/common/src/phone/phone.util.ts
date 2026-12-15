@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+import { resolveRequiredSecret } from '../security/secret-config.util';
 
 const E164_REGEX = /^\+[1-9]\d{7,14}$/;
 
@@ -43,10 +44,40 @@ export function phoneToWhatsAppJid(rawPhone: string, defaultCountryCode = '62'):
 
 /**
  * Privacy-preserving deterministic SHA-256 hash of canonical E.164 phone numbers for Contact Discovery.
+ * Matches the client-side hash format sent by Flutter mobile during contact discovery.
  */
 export function hashPhoneForContactMatch(rawPhone: string, defaultCountryCode = '62'): string {
   const e164 = normalizePhoneToE164(rawPhone, defaultCountryCode);
   return createHash('sha256').update(`neira:phone:${e164}`).digest('hex');
+}
+
+export function resolveContactHashPepper(): string {
+  return resolveRequiredSecret(['CONTACT_HASH_PEPPER'], {
+    devFallback: 'dev_neira_contact_hash_pepper_replace_in_production_32chars',
+    minLength: 32,
+    label: 'CONTACT_HASH_PEPPER',
+  });
+}
+
+/**
+ * Server-side HMAC-SHA256 peppering over the client contact hash (`hashPhoneForContactMatch`)
+ * so database dumps of `users.phone_hash` cannot be reversed via phone-range rainbow tables.
+ */
+export function pepperContactPhoneHash(
+  clientSha256Hex: string,
+  pepper = resolveContactHashPepper(),
+): string {
+  return createHmac('sha256', pepper)
+    .update(`neira:contact-v2:${clientSha256Hex.trim().toLowerCase()}`)
+    .digest('hex');
+}
+
+export function hashPhoneForServerStorage(
+  rawPhone: string,
+  defaultCountryCode = '62',
+  pepper = resolveContactHashPepper(),
+): string {
+  return pepperContactPhoneHash(hashPhoneForContactMatch(rawPhone, defaultCountryCode), pepper);
 }
 
 export function maskPhoneNumber(e164: string): string {

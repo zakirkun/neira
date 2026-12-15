@@ -15,14 +15,20 @@
     "dev:whatsapp": "pnpm --filter @neira/whatsapp-service dev",
     "dev:admin-web": "pnpm --filter @neira/admin-web dev",
     "db:social:generate": "pnpm --filter @neira/core-social db:generate",
+    "db:social:migrate": "pnpm --filter @neira/core-social db:migrate",
     "db:social:push": "pnpm --filter @neira/core-social db:push",
+    "db:social:seed": "pnpm --filter @neira/core-social db:seed",
     "db:admin:generate": "pnpm --filter @neira/admin-rbac db:generate",
+    "db:admin:migrate": "pnpm --filter @neira/admin-rbac db:migrate",
     "db:admin:push": "pnpm --filter @neira/admin-rbac db:push",
-    "infra:up": "docker compose -f infra/docker/docker-compose.yml up -d postgres redis rabbitmq minio minio-init nginx",
+    "db:admin:seed": "pnpm --filter @neira/admin-rbac db:seed",
+    "db:migrate": "pnpm db:social:migrate && pnpm db:admin:migrate",
+    "db:seed": "pnpm db:social:seed && pnpm db:admin:seed",
+    "infra:up": "docker compose -f infra/docker/docker-compose.yml up -d postgres redis rabbitmq rabbitmq-init minio minio-init nginx",
     "infra:down": "docker compose -f infra/docker/docker-compose.yml down",
     "stack:up": "docker compose -f infra/docker/docker-compose.yml --profile apps up --build -d",
     "stack:down": "docker compose -f infra/docker/docker-compose.yml --profile apps down",
-    "verify:infra": "node scripts/verify-infra.mjs"
+    "verify:infra": "node --env-file-if-exists=.env scripts/verify-infra.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.750.0",

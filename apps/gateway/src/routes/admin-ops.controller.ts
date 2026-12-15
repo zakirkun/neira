@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -13,8 +14,14 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { PERMISSIONS } from '@neira/contracts';
 import { Public, RateLimit } from '../auth/auth.decorators';
 import { AdminInternalGuard } from '../auth/admin-internal.guard';
+import {
+  AdminGatewayRbacGuard,
+  RequireAnyGatewayAdminPermission,
+  RequireGatewayAdminPermission,
+} from '../auth/admin-gateway-rbac.guard';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 import { DownstreamClientService } from '../proxy/downstream-client.service';
 
@@ -43,6 +50,15 @@ export class AdminOpsGatewayController {
       target: 'admin-rbac',
       path: '/internal/admin/auth/me',
       method: 'GET',
+    });
+  }
+
+  @Post('auth/logout')
+  logout(@Req() req: AuthenticatedRequest, @Res() res: Response) {
+    return this.downstream.forward(req, res, {
+      target: 'admin-rbac',
+      path: '/internal/admin/auth/logout',
+      method: 'POST',
     });
   }
 
@@ -191,6 +207,7 @@ export class AdminOpsGatewayController {
   listReports(
     @Query('status') status: string | undefined,
     @Query('priority') priority: string | undefined,
+    @Query('limit') limit: string | undefined,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
@@ -198,7 +215,7 @@ export class AdminOpsGatewayController {
       target: 'admin-rbac',
       path: '/internal/admin/moderation/reports',
       method: 'GET',
-      query: { status, priority },
+      query: { status, priority, limit },
     });
   }
 
@@ -286,6 +303,7 @@ export class AdminOpsGatewayController {
   listAuditLogs(
     @Query('action') action: string | undefined,
     @Query('targetType') targetType: string | undefined,
+    @Query('adminUserId') adminUserId: string | undefined,
     @Query('limit') limit: string | undefined,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
@@ -294,7 +312,7 @@ export class AdminOpsGatewayController {
       target: 'admin-rbac',
       path: '/internal/admin/audit-logs',
       method: 'GET',
-      query: { action, targetType, limit },
+      query: { action, targetType, adminUserId, limit },
     });
   }
 
@@ -302,6 +320,7 @@ export class AdminOpsGatewayController {
   exportAuditLogsCsv(
     @Query('action') action: string | undefined,
     @Query('targetType') targetType: string | undefined,
+    @Query('adminUserId') adminUserId: string | undefined,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
@@ -309,13 +328,15 @@ export class AdminOpsGatewayController {
       target: 'admin-rbac',
       path: '/internal/admin/audit-logs/export.csv',
       method: 'GET',
-      query: { action, targetType },
+      query: { action, targetType, adminUserId },
       timeoutMs: 12000,
     });
   }
 
-  // --- Content & Banda Neira Curation Management (core-social-service) ---
+  // --- Content & Banda Neira Curation Management (core-social-service, RBAC-enforced) ---
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.USERS_ACCOUNT_READ)
   @Get('content/users')
   listSocialUsers(
     @Query('q') q: string | undefined,
@@ -330,6 +351,8 @@ export class AdminOpsGatewayController {
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.USERS_ACCOUNT_BAN)
   @Post('content/users/:id/status')
   setSocialUserStatus(
     @Param('id') id: string,
@@ -342,9 +365,12 @@ export class AdminOpsGatewayController {
       path: `/internal/admin/content/users/${encodeURIComponent(id)}/status`,
       method: 'POST',
       body,
+      audit: { action: 'CONTENT_USER_STATUS_UPDATED', targetType: 'USER', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.VIDEOS_CONTENT_READ)
   @Get('content/videos')
   listSocialVideos(
     @Query('q') q: string | undefined,
@@ -360,6 +386,11 @@ export class AdminOpsGatewayController {
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireAnyGatewayAdminPermission(
+    PERMISSIONS.VIDEOS_CONTENT_REMOVE,
+    PERMISSIONS.VIDEOS_CONTENT_SHADOW_RESTRICT,
+  )
   @Post('content/videos/:id/moderate')
   moderateSocialVideo(
     @Param('id') id: string,
@@ -367,14 +398,32 @@ export class AdminOpsGatewayController {
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
+    const action =
+      body && typeof body === 'object' ? String((body as Record<string, unknown>).action ?? '') : '';
+    const isSuper = req.adminAccess?.admin.isSuperAdmin === true;
+    const perms = new Set<string>(req.adminAccess?.permissions ?? []);
+    if (
+      (action === 'REMOVE' || action === 'RESTORE') &&
+      !isSuper &&
+      !perms.has(PERMISSIONS.VIDEOS_CONTENT_REMOVE)
+    ) {
+      throw new ForbiddenException({
+        code: 'ADMIN_PERMISSION_DENIED',
+        message: 'Missing required permission: videos:content:remove',
+      });
+    }
+
     return this.downstream.forward(req, res, {
       target: 'core-social',
       path: `/internal/admin/content/videos/${encodeURIComponent(id)}/moderate`,
       method: 'POST',
       body,
+      audit: { action: `CONTENT_VIDEO_${action || 'MODERATED'}`, targetType: 'VIDEO', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.VIDEOS_CONTENT_READ)
   @Get('content/sounds')
   listSocialSounds(
     @Query('q') q: string | undefined,
@@ -389,6 +438,8 @@ export class AdminOpsGatewayController {
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.SOUNDS_AUDIO_MUTE)
   @Post('content/sounds/:id/mute')
   muteSocialSound(
     @Param('id') id: string,
@@ -401,9 +452,15 @@ export class AdminOpsGatewayController {
       path: `/internal/admin/content/sounds/${encodeURIComponent(id)}/mute`,
       method: 'POST',
       body,
+      audit: { action: 'CONTENT_SOUND_MUTE_TOGGLED', targetType: 'SOUND', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireAnyGatewayAdminPermission(
+    PERMISSIONS.CURATION_PLACE_READ,
+    PERMISSIONS.CURATION_COLLECTION_READ,
+  )
   @Get('content/places')
   listPlaces(@Req() req: AuthenticatedRequest, @Res() res: Response) {
     return this.downstream.forward(req, res, {
@@ -413,6 +470,8 @@ export class AdminOpsGatewayController {
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_PLACE_WRITE)
   @Post('content/places')
   createPlace(@Body() body: unknown, @Req() req: AuthenticatedRequest, @Res() res: Response) {
     return this.downstream.forward(req, res, {
@@ -420,9 +479,12 @@ export class AdminOpsGatewayController {
       path: '/internal/admin/content/places',
       method: 'POST',
       body,
+      audit: { action: 'CURATION_PLACE_CREATED', targetType: 'PLACE' },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_PLACE_WRITE)
   @Patch('content/places/:id')
   updatePlace(
     @Param('id') id: string,
@@ -435,18 +497,24 @@ export class AdminOpsGatewayController {
       path: `/internal/admin/content/places/${encodeURIComponent(id)}`,
       method: 'PATCH',
       body,
+      audit: { action: 'CURATION_PLACE_UPDATED', targetType: 'PLACE', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_PLACE_WRITE)
   @Delete('content/places/:id')
   deletePlace(@Param('id') id: string, @Req() req: AuthenticatedRequest, @Res() res: Response) {
     return this.downstream.forward(req, res, {
       target: 'core-social',
       path: `/internal/admin/content/places/${encodeURIComponent(id)}`,
       method: 'DELETE',
+      audit: { action: 'CURATION_PLACE_DELETED', targetType: 'PLACE', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_COLLECTION_READ)
   @Get('content/collections')
   listCollections(@Req() req: AuthenticatedRequest, @Res() res: Response) {
     return this.downstream.forward(req, res, {
@@ -456,6 +524,8 @@ export class AdminOpsGatewayController {
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_COLLECTION_WRITE)
   @Post('content/collections')
   createCollection(
     @Body() body: unknown,
@@ -467,9 +537,12 @@ export class AdminOpsGatewayController {
       path: '/internal/admin/content/collections',
       method: 'POST',
       body,
+      audit: { action: 'CURATION_COLLECTION_CREATED', targetType: 'COLLECTION' },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_COLLECTION_WRITE)
   @Patch('content/collections/:id')
   updateCollection(
     @Param('id') id: string,
@@ -482,9 +555,12 @@ export class AdminOpsGatewayController {
       path: `/internal/admin/content/collections/${encodeURIComponent(id)}`,
       method: 'PATCH',
       body,
+      audit: { action: 'CURATION_COLLECTION_UPDATED', targetType: 'COLLECTION', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_COLLECTION_WRITE)
   @Post('content/collections/:id/videos')
   addVideoToCollection(
     @Param('id') id: string,
@@ -497,9 +573,12 @@ export class AdminOpsGatewayController {
       path: `/internal/admin/content/collections/${encodeURIComponent(id)}/videos`,
       method: 'POST',
       body,
+      audit: { action: 'CURATION_COLLECTION_VIDEO_ADDED', targetType: 'COLLECTION', targetId: id },
     });
   }
 
+  @UseGuards(AdminGatewayRbacGuard)
+  @RequireGatewayAdminPermission(PERMISSIONS.CURATION_COLLECTION_WRITE)
   @Delete('content/collections/:id')
   deleteCollection(
     @Param('id') id: string,
@@ -510,6 +589,7 @@ export class AdminOpsGatewayController {
       target: 'core-social',
       path: `/internal/admin/content/collections/${encodeURIComponent(id)}`,
       method: 'DELETE',
+      audit: { action: 'CURATION_COLLECTION_DELETED', targetType: 'COLLECTION', targetId: id },
     });
   }
 }

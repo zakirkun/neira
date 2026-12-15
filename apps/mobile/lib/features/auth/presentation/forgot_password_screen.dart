@@ -24,7 +24,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
   bool _otpRequested = false;
   bool _loading = false;
-  String? _resolvedPhone;
+  String? _resetToken;
   String? _maskedPhone;
   String? _error;
 
@@ -69,7 +69,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       setState(() {
         _loading = false;
         _otpRequested = true;
-        _resolvedPhone = res.phone;
+        _resetToken = res.resetToken;
         _maskedPhone = res.phoneMasked;
       });
     } catch (e) {
@@ -108,7 +108,10 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
     try {
       await ref.read(authRepositoryProvider).resetPassword(
-            phone: _resolvedPhone ?? _identifierController.text.trim(),
+            resetToken: _resetToken,
+            phone: (_resetToken == null || _resetToken!.isEmpty)
+                ? _identifierController.text.trim()
+                : null,
             code: code,
             newPassword: pass,
           );
@@ -146,7 +149,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
               const SizedBox(height: 8),
               Text(
                 _otpRequested
-                    ? 'Enter the 6-digit WhatsApp OTP sent to ${_maskedPhone ?? _resolvedPhone} and choose a new password.'
+                    ? 'Enter the 6-digit WhatsApp OTP sent to ${_maskedPhone ?? 'your WhatsApp number'} and choose a new password.'
                     : 'Complete the security check and we will send a 6-digit reset OTP to your verified WhatsApp number.',
                 style: const TextStyle(color: NeiraTheme.mutedSlate, height: 1.4),
               ),

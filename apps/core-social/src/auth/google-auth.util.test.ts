@@ -42,4 +42,10 @@ test('verifyGoogleIdToken validates verified Google response and checks audience
   const signupToken = signGoogleSignupToken(identity, 600, 'test-secret-32chars-minimum-value');
   const decoded = verifyGoogleSignupToken(signupToken, 'test-secret-32chars-minimum-value');
   assert.equal(decoded.googleId, 'google-sub-123');
+
+  // Empty GOOGLE_CLIENT_IDS must fail closed (never skip aud check)
+  await assert.rejects(
+    () => verifyGoogleIdToken('mock_google_id_token_with_sufficient_length', mockFetch, []),
+    /GOOGLE_CLIENT_IDS_NOT_CONFIGURED/,
+  );
 });

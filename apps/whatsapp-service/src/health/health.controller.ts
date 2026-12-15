@@ -1,7 +1,9 @@
 import { Controller, Get } from '@nestjs/common';
 import { buildLivenessPayload } from '@neira/common';
+import { PublicInternal } from '../common/internal-service.guard';
 import { BaileysSessionManager } from '../whatsapp/baileys-session.manager';
 
+@PublicInternal()
 @Controller('health')
 export class HealthController {
   constructor(private readonly manager: BaileysSessionManager) {}

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { resolveRequiredSecret } from '@neira/common';
 import type {
   CaptchaChallengeResponseDto,
   CaptchaPurpose,
@@ -199,11 +200,11 @@ export function renderCaptchaPngDataUrl(code: string): string {
 }
 
 function getCaptchaSecret(): string {
-  return (
-    process.env.CAPTCHA_SIGNING_SECRET ??
-    process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_captcha_secret_replace_in_production_32chars'
-  );
+  return resolveRequiredSecret(['CAPTCHA_SIGNING_SECRET'], {
+    devFallback: 'dev_neira_captcha_secret_replace_in_production_32chars',
+    minLength: 32,
+    label: 'CAPTCHA_SIGNING_SECRET',
+  });
 }
 
 function hashCaptchaAnswer(challengeId: string, answer: string): string {
@@ -327,10 +328,12 @@ export class CaptchaService {
           message: 'Too many wrong CAPTCHA answers. Please refresh for a new code.',
         });
       }
+      const remainingTtl =
+        typeof this.redis.ttl === 'function' ? await this.redis.ttl(key).catch(() => -1) : -1;
       await this.redis.set(
         key,
         JSON.stringify({ ...record, attempts: nextAttempts }),
-        CAPTCHA_TTL_SEC,
+        remainingTtl > 0 ? remainingTtl : CAPTCHA_TTL_SEC,
       );
       throw new BadRequestException({
         code: 'CAPTCHA_INVALID',
@@ -362,7 +365,12 @@ export class CaptchaService {
       captchaAnswer?: string;
     },
   ): Promise<void> {
-    if (process.env.DISABLE_CAPTCHA_FOR_TESTS === 'true') return;
+    if (
+      process.env.DISABLE_CAPTCHA_FOR_TESTS === 'true' &&
+      process.env.NODE_ENV !== 'production'
+    ) {
+      return;
+    }
 
     if (input.captchaToken) {
       let payload: CaptchaTokenPayload;
@@ -379,15 +387,25 @@ export class CaptchaService {
       }
 
       const usedKey = `captcha:used:${payload.jti}`;
-      const alreadyUsed = await this.redis.get(usedKey);
-      if (alreadyUsed) {
-        throw new BadRequestException({
-          code: 'CAPTCHA_REPLAYED',
-          message: 'Security verification already used. Please solve a fresh CAPTCHA.',
-        });
-      }
       const remaining = Math.max(payload.exp - Math.floor(Date.now() / 1000), 10);
-      await this.redis.set(usedKey, '1', remaining);
+      if (typeof this.redis.setNx === 'function') {
+        const claimed = await this.redis.setNx(usedKey, '1', remaining);
+        if (!claimed) {
+          throw new BadRequestException({
+            code: 'CAPTCHA_REPLAYED',
+            message: 'Security verification already used. Please solve a fresh CAPTCHA.',
+          });
+        }
+      } else {
+        const alreadyUsed = await this.redis.get(usedKey);
+        if (alreadyUsed) {
+          throw new BadRequestException({
+            code: 'CAPTCHA_REPLAYED',
+            message: 'Security verification already used. Please solve a fresh CAPTCHA.',
+          });
+        }
+        await this.redis.set(usedKey, '1', remaining);
+      }
       return;
     }
 

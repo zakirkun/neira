@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import { resolveRequiredSecret } from '@neira/common';
 import type { JwtAccessPayload } from '@neira/contracts';
 
 const DEFAULT_ACCESS_TTL_SEC = 15 * 60; // 15m
@@ -19,10 +20,11 @@ export function parseDurationToSec(raw: string | undefined, fallbackSec: number)
 }
 
 export function getAccessTokenSecret(): string {
-  return (
-    process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_access_secret_replace_in_production_32chars'
-  );
+  return resolveRequiredSecret(['JWT_ACCESS_SECRET'], {
+    devFallback: 'dev_neira_access_secret_replace_in_production_32chars',
+    minLength: 32,
+    label: 'JWT_ACCESS_SECRET',
+  });
 }
 
 export function getAccessTtlSec(): number {

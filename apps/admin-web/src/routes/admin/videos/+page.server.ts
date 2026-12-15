@@ -52,7 +52,7 @@ export const actions: Actions = {
     const videoId = String(fd.get('videoId') ?? '').trim();
     const action = String(fd.get('action') ?? 'SHADOW_RESTRICT').trim();
 
-    if (action === 'REMOVE') {
+    if (action === 'REMOVE' || action === 'RESTORE') {
       requirePermission(locals, PERMISSIONS.VIDEOS_CONTENT_REMOVE);
     } else {
       requirePermission(locals, PERMISSIONS.VIDEOS_CONTENT_SHADOW_RESTRICT);

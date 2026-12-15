@@ -1,22 +1,6 @@
 {
   "rabbit_version": "3.13.0",
-  "users": [
-    {
-      "name": "neira",
-      "password": "neira_dev_password",
-      "tags": ["administrator"]
-    }
-  ],
   "vhosts": [{ "name": "/" }],
-  "permissions": [
-    {
-      "user": "neira",
-      "vhost": "/",
-      "configure": ".*",
-      "write": ".*",
-      "read": ".*"
-    }
-  ],
   "exchanges": [
     {
       "name": "neira.events",

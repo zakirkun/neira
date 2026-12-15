@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -58,9 +60,41 @@ export class VideosController {
   @Get('videos/:id')
   async getVideo(
     @Param('id') videoId: string,
+    @Headers('x-user-id') viewerId: string | undefined,
     @Req() req: RequestWithCorrelation,
   ): Promise<ApiResponse<VideoFeedItemDto>> {
-    const data = await this.videosService.getVideoById(videoId);
+    const data = await this.videosService.getVideoById(videoId, viewerId);
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Patch('videos/:id')
+  async updateVideo(
+    @Param('id') videoId: string,
+    @Body() body: unknown,
+    @Headers('x-user-id') userId: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<VideoFeedItemDto>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const data = await this.videosService.updateVideo(userId, videoId, body);
+    return {
+      success: true,
+      data,
+      meta: { requestId: req.correlationId ?? 'unknown', timestamp: new Date().toISOString() },
+    };
+  }
+
+  @Delete('videos/:id')
+  async deleteVideo(
+    @Param('id') videoId: string,
+    @Headers('x-user-id') userId: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<{ deleted: true; id: string }>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const data = await this.videosService.deleteVideo(userId, videoId);
     return {
       success: true,
       data,

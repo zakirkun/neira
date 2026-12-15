@@ -13,14 +13,16 @@ import {
 } from '@nestjs/common';
 import {
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import type { Response } from 'express';
 import { MAX_UPLOAD_SIZE_BYTES, MINIO_BUCKETS } from '@neira/contracts';
-import { verifyMediaUploadTicket } from '@neira/common';
+import { resolveRequiredSecret, verifyMediaUploadTicket } from '@neira/common';
 import { GatewayRedisService } from '../common/redis.service';
+import { GatewayMetricsService } from '../metrics/metrics.service';
 import type { AuthenticatedRequest } from '../auth/jwt-auth.guard';
 import {
   buildMediaCacheControl,
@@ -32,8 +34,14 @@ import {
   type MediaRateLimitTier,
 } from './media-proxy.util';
 
+const ALLOWED_RAW_UPLOAD_MIME_TYPES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+]);
+
 export interface MediaS3Like {
-  send: (command: unknown) => Promise<unknown>;
+  send: (command: unknown, options?: { abortSignal?: AbortSignal }) => Promise<unknown>;
 }
 
 export const MEDIA_S3_CLIENT = 'MEDIA_S3_CLIENT';
@@ -45,6 +53,7 @@ export class MediaProxyService {
   constructor(
     private readonly redis: GatewayRedisService,
     @Optional() @Inject(MEDIA_S3_CLIENT) customS3?: MediaS3Like,
+    @Optional() private readonly metrics?: GatewayMetricsService,
   ) {
     if (customS3) {
       this.s3 = customS3;
@@ -59,10 +68,27 @@ export class MediaProxyService {
       region: 'us-east-1',
       forcePathStyle: true,
       credentials: {
-        accessKeyId: process.env.MINIO_ACCESS_KEY ?? 'neira_minio_access',
-        secretAccessKey: process.env.MINIO_SECRET_KEY ?? 'neira_minio_secret_key',
+        accessKeyId: resolveRequiredSecret(['MINIO_ACCESS_KEY'], {
+          devFallback: 'neira_minio_access',
+          minLength: 8,
+          label: 'MINIO_ACCESS_KEY',
+        }),
+        secretAccessKey: resolveRequiredSecret(['MINIO_SECRET_KEY'], {
+          devFallback: 'neira_minio_secret_key',
+          minLength: 8,
+          label: 'MINIO_SECRET_KEY',
+        }),
       },
     }) as unknown as MediaS3Like;
+  }
+
+  async checkStorageHealth(): Promise<boolean> {
+    try {
+      await this.s3.send(new HeadBucketCommand({ Bucket: MINIO_BUCKETS.MEDIA }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async enforceRateLimit(
@@ -73,27 +99,36 @@ export class MediaProxyService {
     const actor = req.user?.sub ?? req.ip ?? 'anon';
     const key = `rl:media:${tier.name}:${actor}`;
 
+    let count: number;
+    let ttlSec: number;
     try {
-      const { count, ttlSec } = await this.redis.incrementRateLimit(key, tier.windowSec);
-      const remaining = Math.max(0, tier.limit - count);
+      const result = await this.redis.incrementRateLimit(key, tier.windowSec);
+      count = result.count;
+      ttlSec = result.ttlSec;
+    } catch {
+      const fallback =
+        typeof this.redis.incrementLocalFallbackRateLimit === 'function'
+          ? this.redis.incrementLocalFallbackRateLimit(key, tier.windowSec)
+          : { count: 1, ttlSec: tier.windowSec };
+      count = fallback.count;
+      ttlSec = fallback.ttlSec;
+    }
 
-      res.setHeader('X-RateLimit-Limit', String(tier.limit));
-      res.setHeader('X-RateLimit-Remaining', String(remaining));
-      res.setHeader('X-RateLimit-Policy', `${tier.limit};w=${tier.windowSec};tier=${tier.name}`);
+    const remaining = Math.max(0, tier.limit - count);
+    res.setHeader('X-RateLimit-Limit', String(tier.limit));
+    res.setHeader('X-RateLimit-Remaining', String(remaining));
+    res.setHeader('X-RateLimit-Policy', `${tier.limit};w=${tier.windowSec};tier=${tier.name}`);
 
-      if (count > tier.limit) {
-        res.setHeader('Retry-After', String(ttlSec));
-        throw new HttpException(
-          {
-            code: 'MEDIA_RATE_LIMITED',
-            message: `Media rate limit exceeded (${tier.name}); retry after ${ttlSec}s`,
-          },
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-    } catch (err) {
-      if (err instanceof HttpException) throw err;
-      // Fail-open on transient Redis error so playback does not hard-break
+    if (count > tier.limit) {
+      this.metrics?.recordRateLimitBlocked(tier.name);
+      res.setHeader('Retry-After', String(ttlSec));
+      throw new HttpException(
+        {
+          code: 'MEDIA_RATE_LIMITED',
+          message: `Media rate limit exceeded (${tier.name}); retry after ${ttlSec}s`,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
   }
 
@@ -116,6 +151,42 @@ export class MediaProxyService {
 
     const tier = classifyMediaRateLimitTier(params.bucket, key);
     await this.enforceRateLimit(params.req, params.res, tier);
+
+    // Enforce authentication on private DM attachments (never publicly cached or anonymous)
+    if (params.bucket === MINIO_BUCKETS.ASSETS && key.startsWith('dm/')) {
+      params.res.setHeader('Cache-Control', 'private, no-store');
+      if (!params.req.user?.sub) {
+        throw new UnauthorizedException({
+          code: 'DM_ASSET_AUTH_REQUIRED',
+          message: 'Authentication is required to access Direct Message attachments',
+        });
+      }
+    }
+
+    // Enforce private/removed video & download-disabled restrictions via Redis flags
+    if (params.bucket === MINIO_BUCKETS.MEDIA && key.startsWith('videos/')) {
+      const videoId = key.split('/')[1];
+      if (videoId && typeof this.redis.get === 'function') {
+        const isBlocked = await this.redis.get(`video:blocked:${videoId}`).catch(() => null);
+        if (isBlocked === '1') {
+          params.res.setHeader('Cache-Control', 'private, no-store');
+          throw new ForbiddenException({
+            code: 'VIDEO_ACCESS_RESTRICTED',
+            message: 'This video is private or has been removed',
+          });
+        }
+        if (key.toLowerCase().endsWith('/download.mp4')) {
+          const noDownload = await this.redis.get(`video:nodownload:${videoId}`).catch(() => null);
+          if (noDownload === '1') {
+            params.res.setHeader('Cache-Control', 'private, no-store');
+            throw new ForbiddenException({
+              code: 'VIDEO_DOWNLOAD_DISABLED',
+              message: 'Downloads are disabled for this video',
+            });
+          }
+        }
+      }
+    }
 
     let rangeHeader: string | undefined;
     try {
@@ -165,6 +236,7 @@ export class MediaProxyService {
       }
 
       const statusCode = obj.ContentRange ? HttpStatus.PARTIAL_CONTENT : HttpStatus.OK;
+      this.metrics?.recordMediaProxy(tier.name, statusCode);
       params.res.status(statusCode);
 
       if (!obj.Body) {
@@ -173,11 +245,12 @@ export class MediaProxyService {
       }
 
       const stream = obj.Body;
-      params.req.on('close', () => {
-        if (typeof stream.destroy === 'function') {
+      const cleanupOnPrematureClose = () => {
+        if (!params.res.writableEnded && typeof stream.destroy === 'function') {
           stream.destroy();
         }
-      });
+      };
+      params.res.on('close', cleanupOnPrematureClose);
 
       await new Promise<void>((resolve, reject) => {
         stream.on('error', reject);
@@ -186,7 +259,11 @@ export class MediaProxyService {
         stream.pipe(params.res);
       });
     } catch (err) {
-      this.handleS3Error(err, params.res);
+      if (params.res.headersSent) {
+        params.res.destroy();
+        return;
+      }
+      this.handleS3Error(err, params.res, params.bucket, key, ifNoneMatch);
     }
   }
 
@@ -222,6 +299,14 @@ export class MediaProxyService {
       });
     }
 
+    const normalizedMime = ticket.contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!ALLOWED_RAW_UPLOAD_MIME_TYPES.has(normalizedMime)) {
+      throw new BadRequestException({
+        code: 'UNSUPPORTED_UPLOAD_CONTENT_TYPE',
+        message: `Unsupported video content type: ${ticket.contentType}`,
+      });
+    }
+
     const contentLengthHeader = params.req.headers['content-length'];
     const contentLength = Number(contentLengthHeader);
     const maxAllowed = Math.min(ticket.maxBytes, MAX_UPLOAD_SIZE_BYTES);
@@ -239,22 +324,50 @@ export class MediaProxyService {
       });
     }
 
-    const putResult = (await this.s3.send(
-      new PutObjectCommand({
-        Bucket: MINIO_BUCKETS.RAW,
-        Key: ticket.rawObjectKey,
-        Body: params.req as unknown as Readable,
-        ContentLength: contentLength,
-        ContentType: params.req.headers['content-type'] ?? ticket.contentType,
-      }),
-    )) as { ETag?: string };
+    // Enforce single-use upload ticket `jti` via Redis SET NX EX (`PKG-06` / `GW-10`)
+    if (typeof this.redis.setNx === 'function') {
+      const remainingSec = Math.max(60, ticket.exp - Math.floor(Date.now() / 1000) + 60);
+      const claimed = await this.redis
+        .setNx(`media:upload:jti:${ticket.jti}`, '1', remainingSec)
+        .catch(() => true);
+      if (!claimed) {
+        throw new UnauthorizedException({
+          code: 'UPLOAD_TICKET_REPLAYED',
+          message: 'Upload ticket has already been used; request a fresh upload-init ticket',
+        });
+      }
+    }
 
-    return {
-      videoId: ticket.videoId,
-      rawObjectKey: ticket.rawObjectKey,
-      eTag: putResult.ETag ?? null,
-      bytesUploaded: contentLength,
-    };
+    const abortController = new AbortController();
+    const onAborted = () => abortController.abort();
+    if (typeof params.req.on === 'function') {
+      params.req.on('aborted', onAborted);
+    }
+
+    try {
+      const putResult = (await this.s3.send(
+        new PutObjectCommand({
+          Bucket: MINIO_BUCKETS.RAW,
+          Key: ticket.rawObjectKey,
+          Body: params.req as unknown as Readable,
+          ContentLength: contentLength,
+          ContentType: normalizedMime,
+        }),
+        { abortSignal: abortController.signal },
+      )) as { ETag?: string };
+
+      this.metrics?.recordMediaProxy('media_upload', HttpStatus.OK);
+      return {
+        videoId: ticket.videoId,
+        rawObjectKey: ticket.rawObjectKey,
+        eTag: putResult.ETag ?? null,
+        bytesUploaded: contentLength,
+      };
+    } finally {
+      if (typeof params.req.off === 'function') {
+        params.req.off('aborted', onAborted);
+      }
+    }
   }
 
   private applyCommonHeaders(
@@ -265,7 +378,7 @@ export class MediaProxyService {
   ): void {
     res.setHeader('Content-Type', inferMediaContentType(key, meta.ContentType));
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', buildMediaCacheControl(bucket));
+    res.setHeader('Cache-Control', buildMediaCacheControl(bucket, key));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Neira-Proxy', 'gateway-media');
     if (meta.ContentLength !== undefined) {
@@ -276,11 +389,23 @@ export class MediaProxyService {
     }
   }
 
-  private handleS3Error(err: unknown, res: Response): void {
+  private handleS3Error(
+    err: unknown,
+    res: Response,
+    bucket?: string,
+    key?: string,
+    ifNoneMatch?: string | string[],
+  ): void {
     const s3Err = err as { name?: string; $metadata?: { httpStatusCode?: number } };
     const status = s3Err?.$metadata?.httpStatusCode;
 
     if (status === 304 || s3Err?.name === 'NotModified') {
+      if (bucket && key) {
+        res.setHeader('Cache-Control', buildMediaCacheControl(bucket, key));
+      }
+      if (typeof ifNoneMatch === 'string' && ifNoneMatch.trim().length > 0) {
+        res.setHeader('ETag', ifNoneMatch);
+      }
       res.status(HttpStatus.NOT_MODIFIED).end();
       return;
     }

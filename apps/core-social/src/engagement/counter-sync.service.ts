@@ -57,11 +57,36 @@ export class CounterSyncService implements OnModuleInit, OnModuleDestroy {
     this.timer.unref?.();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    if (process.env.DISABLE_BACKGROUND_TIMERS === 'true' || process.env.NODE_ENV === 'test') {
+      return;
+    }
+    await this.flushDirtyCounters(500).catch((err) => {
+      this.logger.warn({ err }, 'Final shutdown counter flush failed');
+    });
+  }
+
+  async getPendingDeltas(videoIds: string[]): Promise<Map<string, VideoCounterDeltas>> {
+    const out = new Map<string, VideoCounterDeltas>();
+    if (videoIds.length === 0) return out;
+    await Promise.all(
+      videoIds.map(async (videoId) => {
+        try {
+          const raw = await this.redis.hgetall(`video:cnt:${videoId}`);
+          const deltas = parseCounterHash(raw);
+          if (hasNonZeroDelta(deltas)) {
+            out.set(videoId, deltas);
+          }
+        } catch {
+          // Ignore Redis read failures when hydrating view counts
+        }
+      }),
+    );
+    return out;
   }
 
   /**
@@ -101,19 +126,30 @@ export class CounterSyncService implements OnModuleInit, OnModuleDestroy {
       const deltas = parseCounterHash(raw);
       if (!hasNonZeroDelta(deltas)) continue;
 
-      // Subtract flushed values atomically so concurrent increments aren't lost
+      // Subtract flushed values atomically so concurrent increments aren't lost,
+      // and restore them back to Redis if Postgres persistence fails.
       await Promise.all(
         (['views', 'likes', 'comments', 'bookmarks', 'shares'] as const).map((field) =>
           deltas[field] !== 0 ? this.redis.hincrby(hashKey, field, -deltas[field]) : Promise.resolve(0),
         ),
       );
 
-      if (persistFn) {
-        await persistFn(videoId, deltas);
-      } else {
-        await this.applyDeltasToPostgres(videoId, deltas);
+      try {
+        if (persistFn) {
+          await persistFn(videoId, deltas);
+        } else {
+          await this.applyDeltasToPostgres(videoId, deltas);
+        }
+        flushed += 1;
+      } catch (err) {
+        this.logger.error({ err, videoId, deltas }, 'Postgres counter flush failed; restoring Redis deltas');
+        await Promise.all(
+          (['views', 'likes', 'comments', 'bookmarks', 'shares'] as const).map((field) =>
+            deltas[field] !== 0 ? this.redis.hincrby(hashKey, field, deltas[field]) : Promise.resolve(0),
+          ),
+        ).catch(() => undefined);
+        await this.redis.sadd(DIRTY_SET_KEY, videoId).catch(() => undefined);
       }
-      flushed += 1;
     }
 
     return flushed;

@@ -12,7 +12,7 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals }) => {
   requirePermission(locals, PERMISSIONS.WHATSAPP_SESSION_READ);
 
-  const actorId = locals.access?.admin.id;
+  const auth = { adminToken: locals.adminToken, actorId: locals.access?.admin.id };
   const granted = new Set<string>(locals.access?.permissions ?? []);
   const isSuperAdmin = locals.access?.admin.isSuperAdmin ?? false;
 
@@ -23,8 +23,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 
   try {
     [sessions, logs] = await Promise.all([
-      whatsappAdminApi.listSessions(actorId),
-      whatsappAdminApi.listLogs(50, actorId),
+      whatsappAdminApi.listSessions(auth),
+      whatsappAdminApi.listLogs(50, auth),
     ]);
   } catch (err) {
     serviceOnline = false;
@@ -68,7 +68,10 @@ export const actions: Actions = {
     }
 
     try {
-      const created = await whatsappAdminApi.createSession({ id, label }, locals.access?.admin.id);
+      const created = await whatsappAdminApi.createSession(
+        { id: id.toLowerCase(), label },
+        { adminToken: locals.adminToken, actorId: locals.access?.admin.id },
+      );
       return { success: true, message: `Session "${created.label}" (${created.id}) created.` };
     } catch (err) {
       return handleActionError(err, 'Failed to create WhatsApp session.');
@@ -82,7 +85,10 @@ export const actions: Actions = {
     if (!sessionId) return fail(400, { error: 'Missing sessionId.' });
 
     try {
-      const session = await whatsappAdminApi.connectSession(sessionId, locals.access?.admin.id);
+      const session = await whatsappAdminApi.connectSession(sessionId, {
+        adminToken: locals.adminToken,
+        actorId: locals.access?.admin.id,
+      });
       return {
         success: true,
         message:
@@ -102,7 +108,10 @@ export const actions: Actions = {
     if (!sessionId) return fail(400, { error: 'Missing sessionId.' });
 
     try {
-      await whatsappAdminApi.disconnectSession(sessionId, locals.access?.admin.id);
+      await whatsappAdminApi.disconnectSession(sessionId, {
+        adminToken: locals.adminToken,
+        actorId: locals.access?.admin.id,
+      });
       return { success: true, message: `Session "${sessionId}" disconnected.` };
     } catch (err) {
       return handleActionError(err, 'Failed to disconnect WhatsApp session.');
@@ -116,7 +125,10 @@ export const actions: Actions = {
     if (!sessionId) return fail(400, { error: 'Missing sessionId.' });
 
     try {
-      await whatsappAdminApi.logoutSession(sessionId, locals.access?.admin.id);
+      await whatsappAdminApi.logoutSession(sessionId, {
+        adminToken: locals.adminToken,
+        actorId: locals.access?.admin.id,
+      });
       return {
         success: true,
         message: `Session "${sessionId}" logged out and local Baileys credentials cleared.`,
@@ -133,7 +145,10 @@ export const actions: Actions = {
     if (!sessionId) return fail(400, { error: 'Missing sessionId.' });
 
     try {
-      await whatsappAdminApi.deleteSession(sessionId, locals.access?.admin.id);
+      await whatsappAdminApi.deleteSession(sessionId, {
+        adminToken: locals.adminToken,
+        actorId: locals.access?.admin.id,
+      });
       return { success: true, message: `Session "${sessionId}" deleted.` };
     } catch (err) {
       return handleActionError(err, 'Failed to delete WhatsApp session.');
@@ -159,7 +174,10 @@ export const actions: Actions = {
           text,
           purpose: 'ADMIN_TEST',
         },
-        locals.access?.admin.id,
+        {
+          adminToken: locals.adminToken,
+          actorId: locals.access?.admin.id,
+        },
       );
       return {
         success: true,

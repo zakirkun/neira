@@ -1,14 +1,24 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  PERMISSIONS,
   ROUTING_KEYS,
+  hasPermission,
+  type AdminAccessContext,
   type ModerationActionDto,
   type ModerationActionType,
   type ModerationPriority,
   type ModerationReportDto,
   type ModerationReportStatus,
   type ModerationTargetType,
+  type PermissionCode,
+  type ReportCreatedPayload,
   type UserStrikeDto,
 } from '@neira/contracts';
 import { adminDb } from '../db/client';
@@ -137,13 +147,37 @@ export class ModerationService {
     };
   }
 
+  async ingestReportCreatedEvent(payload: ReportCreatedPayload): Promise<void> {
+    const mappedPriority: ModerationPriority =
+      payload.priority === 'URGENT' || payload.priority === 'HIGH' || payload.priority === 'LOW'
+        ? payload.priority
+        : 'MEDIUM';
+
+    await adminDb
+      .insert(moderationReports)
+      .values({
+        ...(payload.reportId ? { id: payload.reportId } : {}),
+        reporterUserId: payload.reporterId,
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        reasonCode: payload.reasonCode.toUpperCase().slice(0, 32),
+        details: payload.reasonDetails?.slice(0, 1000) ?? null,
+        priority: mappedPriority,
+        status: 'OPEN',
+      })
+      .onConflictDoNothing();
+  }
+
   async resolveReport(
-    adminUserId: string,
+    actor: AdminAccessContext,
     reportId: string,
     rawBody: unknown,
     meta?: { ipAddress?: string; userAgent?: string; correlationId?: string },
   ): Promise<ModerationActionDto> {
     const dto = parseWithSchema(resolveReportSchema, rawBody);
+    this.assertActionPermission(actor, dto.actionType);
+    const adminUserId = actor.admin.id;
+
     const [report] = await adminDb
       .select()
       .from(moderationReports)
@@ -157,11 +191,40 @@ export class ModerationService {
       });
     }
 
+    if (report.status === 'RESOLVED' || report.status === 'DISMISSED') {
+      throw new ConflictException({
+        code: 'REPORT_ALREADY_RESOLVED',
+        message: 'This moderation report has already been resolved',
+      });
+    }
+
     const expiresAt = dto.suspendDurationHours
       ? new Date(Date.now() + dto.suspendDurationHours * 3600 * 1000)
       : null;
 
     const [action] = await adminDb.transaction(async (tx) => {
+      const updatedReports = await tx
+        .update(moderationReports)
+        .set({
+          status: dto.actionType === 'DISMISS' ? 'DISMISSED' : 'RESOLVED',
+          assignedAdminId: adminUserId,
+          resolvedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(moderationReports.id, reportId),
+            inArray(moderationReports.status, ['OPEN', 'IN_REVIEW']),
+          ),
+        )
+        .returning({ id: moderationReports.id });
+
+      if (updatedReports.length === 0) {
+        throw new ConflictException({
+          code: 'REPORT_ALREADY_RESOLVED',
+          message: 'This moderation report has already been resolved',
+        });
+      }
+
       const [insertedAction] = await tx
         .insert(moderationActions)
         .values({
@@ -174,15 +237,6 @@ export class ModerationService {
           expiresAt,
         })
         .returning();
-
-      await tx
-        .update(moderationReports)
-        .set({
-          status: dto.actionType === 'DISMISS' ? 'DISMISSED' : 'RESOLVED',
-          assignedAdminId: adminUserId,
-          resolvedAt: new Date(),
-        })
-        .where(eq(moderationReports.id, reportId));
 
       return [insertedAction];
     });
@@ -224,11 +278,13 @@ export class ModerationService {
   }
 
   async applyDirectAction(
-    adminUserId: string,
+    actor: AdminAccessContext,
     rawBody: unknown,
     meta?: { ipAddress?: string; userAgent?: string; correlationId?: string },
   ): Promise<ModerationActionDto> {
     const dto = parseWithSchema(directModerationActionSchema, rawBody);
+    this.assertActionPermission(actor, dto.actionType);
+    const adminUserId = actor.admin.id;
     const expiresAt = dto.suspendDurationHours
       ? new Date(Date.now() + dto.suspendDurationHours * 3600 * 1000)
       : null;
@@ -334,7 +390,12 @@ export class ModerationService {
       const [sumRow] = await adminDb
         .select({ total: sql<number>`COALESCE(SUM(${userStrikes.severityPoints}), 0)` })
         .from(userStrikes)
-        .where(eq(userStrikes.userId, ownerUserId));
+        .where(
+          and(
+            eq(userStrikes.userId, ownerUserId),
+            or(isNull(userStrikes.expiresAt), gt(userStrikes.expiresAt, new Date())),
+          ),
+        );
 
       const escalation = evaluateStrikeEscalation(Number(sumRow?.total ?? 0));
       if (escalation.recommendedStatus !== 'ACTIVE') {
@@ -342,8 +403,8 @@ export class ModerationService {
       }
     }
 
-    if (params.actionType === 'REMOVE_VIDEO') {
-      await this.rabbitmq.publish(
+    if (params.actionType === 'REMOVE_VIDEO' && params.targetType === 'VIDEO') {
+      await this.rabbitmq.publishOrEnqueueOutbox(
         ROUTING_KEYS.MODERATION_VIDEO_REMOVED,
         {
           videoId: params.targetId,
@@ -354,8 +415,8 @@ export class ModerationService {
         },
         params.correlationId,
       );
-    } else if (params.actionType === 'SHADOW_RESTRICT') {
-      await this.rabbitmq.publish(
+    } else if (params.actionType === 'SHADOW_RESTRICT' && params.targetType === 'VIDEO') {
+      await this.rabbitmq.publishOrEnqueueOutbox(
         ROUTING_KEYS.MODERATION_VIDEO_SHADOW_RESTRICTED,
         {
           videoId: params.targetId,
@@ -365,11 +426,36 @@ export class ModerationService {
         params.correlationId,
       );
     } else if (params.actionType === 'MUTE_SOUND') {
-      await this.rabbitmq.publish(
+      await this.rabbitmq.publishOrEnqueueOutbox(
         ROUTING_KEYS.MODERATION_SOUND_MUTED,
         {
           soundId: params.targetId,
           muted: true,
+          reason: params.reason,
+          moderationActionId: params.action.id,
+        },
+        params.correlationId,
+      );
+    }
+
+    // Enforce side effects in core-social when resolving reported COMMENT or DM_MESSAGE (`AR-06`)
+    if (params.targetType === 'COMMENT' && params.actionType !== 'DISMISS') {
+      await this.rabbitmq.publishOrEnqueueOutbox(
+        ROUTING_KEYS.MODERATION_COMMENT_REMOVED,
+        {
+          commentId: params.targetId,
+          authorId: ownerUserId ?? undefined,
+          reason: params.reason,
+          moderationActionId: params.action.id,
+        },
+        params.correlationId,
+      );
+    } else if (params.targetType === 'DM_MESSAGE' && params.actionType !== 'DISMISS') {
+      await this.rabbitmq.publishOrEnqueueOutbox(
+        ROUTING_KEYS.MODERATION_MESSAGE_REMOVED,
+        {
+          messageId: params.targetId,
+          senderId: ownerUserId ?? undefined,
           reason: params.reason,
           moderationActionId: params.action.id,
         },
@@ -387,7 +473,7 @@ export class ModerationService {
         params.actionType === 'BAN_USER' || escalatedStatus === 'BANNED'
           ? 'BANNED'
           : 'SUSPENDED';
-      await this.rabbitmq.publish(
+      await this.rabbitmq.publishOrEnqueueOutbox(
         ROUTING_KEYS.MODERATION_USER_SUSPENDED,
         {
           userId: ownerUserId,
@@ -397,6 +483,29 @@ export class ModerationService {
         },
         params.correlationId,
       );
+    }
+  }
+
+  private assertActionPermission(
+    actor: AdminAccessContext,
+    actionType: ModerationActionType,
+  ): void {
+    const requiredMap: Partial<Record<ModerationActionType, PermissionCode>> = {
+      REMOVE_VIDEO: PERMISSIONS.VIDEOS_CONTENT_REMOVE,
+      SHADOW_RESTRICT: PERMISSIONS.VIDEOS_CONTENT_SHADOW_RESTRICT,
+      SUSPEND_USER: PERMISSIONS.USERS_ACCOUNT_BAN,
+      BAN_USER: PERMISSIONS.USERS_ACCOUNT_BAN,
+      MUTE_SOUND: PERMISSIONS.SOUNDS_AUDIO_MUTE,
+    };
+    const required = requiredMap[actionType];
+    if (!required) return;
+
+    const granted = new Set<string>(actor.permissions ?? []);
+    if (!hasPermission(granted, required, actor.admin.isSuperAdmin)) {
+      throw new ForbiddenException({
+        code: 'ADMIN_PERMISSION_DENIED',
+        message: `Action "${actionType}" requires permission "${required}"`,
+      });
     }
   }
 }

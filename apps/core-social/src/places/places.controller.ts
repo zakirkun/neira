@@ -33,11 +33,13 @@ export class PlacesController {
     @Query('limit') limit: string | undefined,
     @Req() req: RequestWithCorrelation,
   ): Promise<ApiResponse<PlaceDetailDto[]>> {
+    const parsedRadius = radiusKm !== undefined ? Number(radiusKm) : 50;
+    const parsedLimit = limit !== undefined ? Number(limit) : 20;
     const data = await this.placesService.listNearbyPlaces({
       lat: Number(lat),
       lng: Number(lng),
-      radiusKm: radiusKm ? Number(radiusKm) : 50,
-      limit: limit ? Number(limit) : 20,
+      radiusKm: Number.isFinite(parsedRadius) ? parsedRadius : 50,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : 20,
     });
     return this.ok(data, req);
   }

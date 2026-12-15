@@ -1,3 +1,5 @@
+import type { TwoFactorChallengeDto } from './security.js';
+
 export type UserStatus = 'ACTIVE' | 'SUSPENDED' | 'BANNED' | 'DELETED';
 export type DmPrivacy = 'EVERYONE' | 'MUTUALS' | 'NONE';
 
@@ -67,6 +69,7 @@ export interface GoogleLoginRequestDto {
 export interface GoogleAuthResponseDto {
   isNewUser: boolean;
   auth?: AuthResponseDto;
+  twoFactorChallenge?: TwoFactorChallengeDto;
   googleProfile?: {
     email: string;
     displayName: string;

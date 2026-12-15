@@ -6,6 +6,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
+import { resolveRequiredSecret } from '@neira/common';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -78,6 +79,37 @@ export function generateTotpCode(
 }
 
 /**
+ * Verifies a 6-digit TOTP code allowing ±windowSteps clock drift using constant-time comparison
+ * and returns the matched 30-second time step counter (or null if invalid).
+ */
+export function findMatchingTotpStep(
+  secretBase32: string,
+  code: string,
+  timestampMs = Date.now(),
+  windowSteps = 1,
+  stepSec = 30,
+): number | null {
+  const normalized = code.replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(normalized)) return null;
+
+  const baseStep = Math.floor(timestampMs / 1000 / stepSec);
+  const provided = Buffer.from(normalized, 'utf8');
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const candidateStep = baseStep + delta;
+    const candidate = generateTotpCode(
+      secretBase32,
+      candidateStep * stepSec * 1000,
+      stepSec,
+    );
+    const expected = Buffer.from(candidate, 'utf8');
+    if (expected.length === provided.length && timingSafeEqual(expected, provided)) {
+      return candidateStep;
+    }
+  }
+  return null;
+}
+
+/**
  * Verifies a 6-digit TOTP code allowing ±windowSteps clock drift using constant-time comparison.
  */
 export function verifyTotpCode(
@@ -87,22 +119,7 @@ export function verifyTotpCode(
   windowSteps = 1,
   stepSec = 30,
 ): boolean {
-  const normalized = code.replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(normalized)) return false;
-
-  const provided = Buffer.from(normalized, 'utf8');
-  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
-    const candidate = generateTotpCode(
-      secretBase32,
-      timestampMs + delta * stepSec * 1000,
-      stepSec,
-    );
-    const expected = Buffer.from(candidate, 'utf8');
-    if (expected.length === provided.length && timingSafeEqual(expected, provided)) {
-      return true;
-    }
-  }
-  return false;
+  return findMatchingTotpStep(secretBase32, code, timestampMs, windowSteps, stepSec) !== null;
 }
 
 export function buildOtpAuthUri(params: {
@@ -119,9 +136,11 @@ export function buildOtpAuthUri(params: {
 function getTotpEncryptionKey(overrideKey?: string): Buffer {
   const raw =
     overrideKey ??
-    process.env.TOTP_ENCRYPTION_KEY ??
-    process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_totp_encryption_key_replace_in_production_32chars';
+    resolveRequiredSecret(['TOTP_ENCRYPTION_KEY'], {
+      devFallback: 'dev_neira_totp_encryption_key_replace_in_production_32chars',
+      minLength: 32,
+      label: 'TOTP_ENCRYPTION_KEY',
+    });
   return createHash('sha256').update(raw).digest();
 }
 

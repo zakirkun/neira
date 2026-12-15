@@ -26,6 +26,7 @@ COPY --from=builder /app/packages/contracts ./packages/contracts
 COPY --from=builder /app/packages/common ./packages/common
 COPY --from=builder /app/apps/core-social/package.json ./apps/core-social/
 COPY --from=builder /app/apps/core-social/node_modules ./apps/core-social/node_modules
+COPY --from=builder /app/apps/core-social/drizzle ./apps/core-social/drizzle
 COPY --from=builder /app/apps/core-social/dist ./apps/core-social/dist
 
 EXPOSE 3001

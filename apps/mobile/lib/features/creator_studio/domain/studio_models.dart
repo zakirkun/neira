@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../data/ffmpeg_remix_composer.dart';
+
 enum StudioDurationPreset {
   s15(15, '15s'),
   s60(60, '60s'),
@@ -59,9 +61,22 @@ class StudioEditProject {
     this.soundId,
     this.soundTitle,
     this.localSoundPath,
+    this.placeId,
+    this.placeName,
+    this.remixType = 'NONE',
+    this.parentVideoId,
+    this.parentVideoPath,
+    this.replyCommentId,
+    this.duetLayout = DuetLayoutMode.sideBySide,
+    this.stitchStartMs = 0,
+    this.stitchEndMs = 3000,
     this.overlayText,
     this.caption = '',
     this.visibility = 'PUBLIC',
+    this.allowComments = true,
+    this.allowDuet = true,
+    this.allowStitch = true,
+    this.allowDownload = true,
   });
 
   final String? draftId;
@@ -75,12 +90,28 @@ class StudioEditProject {
   final String? soundId;
   final String? soundTitle;
   final String? localSoundPath;
+  final String? placeId;
+  final String? placeName;
+  final String remixType; // NONE | DUET | STITCH | VIDEO_REPLY
+  final String? parentVideoId;
+  final String? parentVideoPath;
+  final String? replyCommentId;
+  final DuetLayoutMode duetLayout;
+  final int stitchStartMs;
+  final int stitchEndMs;
   final String? overlayText;
   final String caption;
   final String visibility;
+  final bool allowComments;
+  final bool allowDuet;
+  final bool allowStitch;
+  final bool allowDownload;
+
+  bool get isRemix => remixType != 'NONE' && parentVideoId != null;
 
   StudioEditProject copyWith({
     String? draftId,
+    bool clearDraftId = false,
     String? localVideoPath,
     StudioDurationPreset? durationPreset,
     StudioFilterPreset? filterPreset,
@@ -92,12 +123,27 @@ class StudioEditProject {
     String? soundTitle,
     String? localSoundPath,
     bool clearSound = false,
+    String? placeId,
+    String? placeName,
+    bool clearPlace = false,
+    String? remixType,
+    String? parentVideoId,
+    String? parentVideoPath,
+    String? replyCommentId,
+    bool clearRemix = false,
+    DuetLayoutMode? duetLayout,
+    int? stitchStartMs,
+    int? stitchEndMs,
     String? overlayText,
     String? caption,
     String? visibility,
+    bool? allowComments,
+    bool? allowDuet,
+    bool? allowStitch,
+    bool? allowDownload,
   }) {
     return StudioEditProject(
-      draftId: draftId ?? this.draftId,
+      draftId: clearDraftId ? null : (draftId ?? this.draftId),
       localVideoPath: localVideoPath ?? this.localVideoPath,
       durationPreset: durationPreset ?? this.durationPreset,
       filterPreset: filterPreset ?? this.filterPreset,
@@ -108,9 +154,24 @@ class StudioEditProject {
       soundId: clearSound ? null : (soundId ?? this.soundId),
       soundTitle: clearSound ? null : (soundTitle ?? this.soundTitle),
       localSoundPath: clearSound ? null : (localSoundPath ?? this.localSoundPath),
+      placeId: clearPlace ? null : (placeId ?? this.placeId),
+      placeName: clearPlace ? null : (placeName ?? this.placeName),
+      remixType: clearRemix ? 'NONE' : (remixType ?? this.remixType),
+      parentVideoId: clearRemix ? null : (parentVideoId ?? this.parentVideoId),
+      parentVideoPath:
+          clearRemix ? null : (parentVideoPath ?? this.parentVideoPath),
+      replyCommentId:
+          clearRemix ? null : (replyCommentId ?? this.replyCommentId),
+      duetLayout: duetLayout ?? this.duetLayout,
+      stitchStartMs: stitchStartMs ?? this.stitchStartMs,
+      stitchEndMs: stitchEndMs ?? this.stitchEndMs,
       overlayText: overlayText ?? this.overlayText,
       caption: caption ?? this.caption,
       visibility: visibility ?? this.visibility,
+      allowComments: allowComments ?? this.allowComments,
+      allowDuet: allowDuet ?? this.allowDuet,
+      allowStitch: allowStitch ?? this.allowStitch,
+      allowDownload: allowDownload ?? this.allowDownload,
     );
   }
 }

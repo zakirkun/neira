@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, count, desc, eq, ilike, isNull, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type {
   AdminCollectionRowDto,
@@ -12,6 +12,8 @@ import type {
   AdminSocialUserRowDto,
   AdminSoundRowDto,
   AdminVideoRowDto,
+  ModerationCommentRemovedPayload,
+  ModerationMessageRemovedPayload,
   ModerationSoundMutedPayload,
   ModerationUserSuspendedPayload,
   ModerationVideoRemovedPayload,
@@ -21,13 +23,17 @@ import { socialDb } from '../db/client';
 import {
   authSessions,
   collectionVideos,
+  comments,
   curatedCollections,
+  messages,
   places,
   sounds,
   users,
   videos,
 } from '../db/schema';
 import { parseWithSchema } from '../auth/auth.validation';
+import { RedisService } from '../common/redis.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { isValidLatLng, slugifyPlaceName } from '../places/geo.util';
 
 const updateUserStatusSchema = z.object({
@@ -78,24 +84,59 @@ const addCollectionVideoSchema = z.object({
 
 @Injectable()
 export class AdminContentService {
+  constructor(
+    private readonly redis: RedisService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
   // =========================================================================
   // RabbitMQ Moderation Event Handlers (admin-rbac -> core-social)
   // =========================================================================
 
   async applyVideoRemoved(payload: ModerationVideoRemovedPayload): Promise<void> {
-    await socialDb
+    const [updated] = await socialDb
       .update(videos)
-      .set({ status: 'REMOVED', visibility: 'PRIVATE', deletedAt: new Date() })
-      .where(eq(videos.id, payload.videoId));
+      .set({ status: 'REMOVED', deletedAt: new Date() })
+      .where(eq(videos.id, payload.videoId))
+      .returning({ authorId: videos.authorId });
+    await this.redis.del(`video:meta:${payload.videoId}`).catch(() => undefined);
+    await this.redis.set(`video:blocked:${payload.videoId}`, '1', 30 * 86400).catch(() => undefined);
+
+    const recipientId = updated?.authorId ?? payload.authorId;
+    if (recipientId) {
+      await this.notifications
+        .create({
+          recipientId,
+          type: 'SYSTEM',
+          entityType: 'VIDEO',
+          entityId: payload.videoId,
+          previewText: `Your video was removed by moderation: ${payload.reason}`,
+        })
+        .catch(() => undefined);
+    }
   }
 
   async applyVideoShadowRestricted(
     payload: ModerationVideoShadowRestrictedPayload,
   ): Promise<void> {
-    await socialDb
+    const [updated] = await socialDb
       .update(videos)
-      .set({ status: 'SHADOW_RESTRICTED', visibility: 'PRIVATE' })
-      .where(eq(videos.id, payload.videoId));
+      .set({ status: 'SHADOW_RESTRICTED' })
+      .where(eq(videos.id, payload.videoId))
+      .returning({ authorId: videos.authorId });
+    await this.redis.del(`video:meta:${payload.videoId}`).catch(() => undefined);
+
+    if (updated?.authorId) {
+      await this.notifications
+        .create({
+          recipientId: updated.authorId,
+          type: 'SYSTEM',
+          entityType: 'VIDEO',
+          entityId: payload.videoId,
+          previewText: `Your video reach has been limited by moderation: ${payload.reason}`,
+        })
+        .catch(() => undefined);
+    }
   }
 
   async applyUserStatusChange(payload: ModerationUserSuspendedPayload): Promise<void> {
@@ -107,8 +148,9 @@ export class AdminContentService {
     if (payload.status === 'SUSPENDED' || payload.status === 'BANNED') {
       await socialDb
         .update(authSessions)
-        .set({ revokedAt: new Date() })
+        .set({ revokedAt: new Date(), revokedReason: 'BANNED' })
         .where(and(eq(authSessions.userId, payload.userId), isNull(authSessions.revokedAt)));
+      await this.redis.revokeUserTokensBefore(payload.userId).catch(() => undefined);
     }
   }
 
@@ -117,6 +159,67 @@ export class AdminContentService {
       .update(sounds)
       .set({ status: payload.muted ? 'MUTED' : 'ACTIVE' })
       .where(eq(sounds.id, payload.soundId));
+  }
+
+  async applyCommentRemoved(payload: ModerationCommentRemovedPayload): Promise<void> {
+    const [removed] = await socialDb
+      .update(comments)
+      .set({ status: 'REMOVED', deletedAt: new Date() })
+      .where(and(eq(comments.id, payload.commentId), isNull(comments.deletedAt)))
+      .returning({
+        id: comments.id,
+        videoId: comments.videoId,
+        authorId: comments.authorId,
+        parentCommentId: comments.parentCommentId,
+      });
+
+    if (removed) {
+      if (removed.parentCommentId) {
+        await socialDb
+          .update(comments)
+          .set({ repliesCount: sql`GREATEST(${comments.repliesCount} - 1, 0)` })
+          .where(eq(comments.id, removed.parentCommentId));
+      }
+      await socialDb
+        .update(videos)
+        .set({ commentsCount: sql`GREATEST(${videos.commentsCount} - 1, 0)` })
+        .where(eq(videos.id, removed.videoId));
+      await this.redis.del(`video:meta:${removed.videoId}`).catch(() => undefined);
+
+      await this.notifications
+        .create({
+          recipientId: removed.authorId,
+          type: 'SYSTEM',
+          entityType: 'COMMENT',
+          entityId: removed.id,
+          previewText: `Your comment was removed by moderation: ${payload.reason}`,
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  async applyMessageRemoved(payload: ModerationMessageRemovedPayload): Promise<void> {
+    const [removed] = await socialDb
+      .update(messages)
+      .set({ deletedAt: new Date(), body: null, mediaUrl: null })
+      .where(and(eq(messages.id, payload.messageId), isNull(messages.deletedAt)))
+      .returning({
+        id: messages.id,
+        conversationId: messages.conversationId,
+        senderId: messages.senderId,
+      });
+
+    if (removed) {
+      await this.notifications
+        .create({
+          recipientId: removed.senderId,
+          type: 'SYSTEM',
+          entityType: 'MESSAGE',
+          entityId: removed.id,
+          previewText: `A direct message was removed by moderation: ${payload.reason}`,
+        })
+        .catch(() => undefined);
+    }
   }
 
   // =========================================================================
@@ -170,8 +273,9 @@ export class AdminContentService {
     if (dto.status === 'SUSPENDED' || dto.status === 'BANNED') {
       await socialDb
         .update(authSessions)
-        .set({ revokedAt: new Date() })
+        .set({ revokedAt: new Date(), revokedReason: 'BANNED' })
         .where(and(eq(authSessions.userId, userId), isNull(authSessions.revokedAt)));
+      await this.redis.revokeUserTokensBefore(userId).catch(() => undefined);
     }
     return updated;
   }
@@ -215,21 +319,49 @@ export class AdminContentService {
     const dto = parseWithSchema(moderateVideoSchema, rawBody);
     const patch =
       dto.action === 'REMOVE'
-        ? { status: 'REMOVED', visibility: 'PRIVATE', deletedAt: new Date() }
+        ? { status: 'REMOVED', deletedAt: new Date() }
         : dto.action === 'SHADOW_RESTRICT'
-          ? { status: 'SHADOW_RESTRICTED', visibility: 'PRIVATE' }
-          : { status: 'PUBLISHED', visibility: 'PUBLIC', deletedAt: null };
+          ? { status: 'SHADOW_RESTRICTED' }
+          : { status: 'PUBLISHED', deletedAt: null };
 
     const [updated] = await socialDb
       .update(videos)
       .set(patch)
       .where(eq(videos.id, videoId))
-      .returning({ id: videos.id, status: videos.status });
+      .returning({
+        id: videos.id,
+        authorId: videos.authorId,
+        status: videos.status,
+        visibility: videos.visibility,
+      });
 
     if (!updated) {
       throw new NotFoundException({ code: 'VIDEO_NOT_FOUND', message: 'Video not found' });
     }
-    return updated;
+
+    await this.redis.del(`video:meta:${videoId}`).catch(() => undefined);
+    if (dto.action === 'REMOVE') {
+      await this.redis.set(`video:blocked:${videoId}`, '1', 30 * 86400).catch(() => undefined);
+    } else if (dto.action === 'RESTORE' && updated.visibility === 'PUBLIC') {
+      await this.redis.del(`video:blocked:${videoId}`).catch(() => undefined);
+    }
+
+    await this.notifications
+      .create({
+        recipientId: updated.authorId,
+        type: 'SYSTEM',
+        entityType: 'VIDEO',
+        entityId: updated.id,
+        previewText:
+          dto.action === 'REMOVE'
+            ? 'Your video was removed by moderation.'
+            : dto.action === 'SHADOW_RESTRICT'
+              ? 'Your video reach has been limited by moderation.'
+              : 'Your video has been restored by moderation.',
+      })
+      .catch(() => undefined);
+
+    return { id: updated.id, status: updated.status };
   }
 
   async listSounds(query?: string): Promise<AdminSoundRowDto[]> {

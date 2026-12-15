@@ -7,7 +7,7 @@ import {
   type AdminAccessContext,
   type MenuNode,
 } from '@neira/contracts';
-import { ADMIN_SESSION_COOKIE, adminGatewayRequest } from '$lib/server/admin-api';
+import { ADMIN_SESSION_COOKIE, AdminGatewayError, adminGatewayRequest } from '$lib/server/admin-api';
 
 function buildDevPreviewAccess(): AdminAccessContext {
   const seedNodes: MenuNode[] = DEFAULT_SEED_MENUS.map((item, idx) => ({
@@ -42,15 +42,22 @@ export const handle: Handle = async ({ event, resolve }) => {
         adminToken: token,
         timeoutMs: 4000,
       });
-    } catch {
-      event.cookies.delete(ADMIN_SESSION_COOKIE, { path: '/' });
-      event.locals.adminToken = null;
+    } catch (err) {
+      // Only destroy session cookie on explicit auth rejection (401/403), not transient 503 blips
+      if (err instanceof AdminGatewayError && (err.status === 401 || err.status === 403)) {
+        event.cookies.delete(ADMIN_SESSION_COOKIE, { path: '/' });
+        event.locals.adminToken = null;
+      }
       event.locals.access = null;
     }
   }
 
-  // Optional local preview fallback when backend services are not started
-  if (!event.locals.access && env.ADMIN_DEV_PREVIEW === 'true') {
+  // Optional local preview fallback strictly blocked in production
+  if (
+    !event.locals.access &&
+    process.env.NODE_ENV !== 'production' &&
+    env.ADMIN_DEV_PREVIEW === 'true'
+  ) {
     event.locals.access = buildDevPreviewAccess();
   }
 

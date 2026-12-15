@@ -1,13 +1,18 @@
 import { Injectable } from '@nestjs/common';
 
 const LATENCY_BUCKETS_MS = [25, 50, 100, 250, 500, 1000, 2500] as const;
+const MAX_HTTP_METRIC_SERIES = 500;
 
 const UUID_REGEX =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const NUMERIC_SEGMENT_REGEX = /\/\d+(?=\/|$)/g;
 
+export function escapePrometheusLabel(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n');
+}
+
 export function normalizeMetricsRoute(rawUrl: string): string {
-  const pathOnly = rawUrl.split('?')[0] ?? '/';
+  const pathOnly = (rawUrl.split('?')[0] ?? '/').replace(/[\r\n]/g, '');
   if (pathOnly.startsWith('/media/')) return '/media/*';
   if (pathOnly.startsWith('/assets/')) return '/assets/*';
   return pathOnly
@@ -28,9 +33,14 @@ export class GatewayMetricsService {
   private readonly mediaProxyRequests = new Map<string, number>();
 
   recordHttpRequest(method: string, rawUrl: string, statusCode: number, durationMs: number): void {
-    const route = normalizeMetricsRoute(rawUrl);
+    const safeMethod = method.toUpperCase().replace(/[^A-Z]/g, '') || 'UNKNOWN';
+    let route = normalizeMetricsRoute(rawUrl);
     const statusClass = `${Math.floor(statusCode / 100)}xx`;
-    const key = `${method.toUpperCase()}|${route}|${statusClass}`;
+    let key = `${safeMethod}|${route}|${statusClass}`;
+    if (!this.httpRequests.has(key) && this.httpRequests.size >= MAX_HTTP_METRIC_SERIES) {
+      route = '/overflow';
+      key = `${safeMethod}|${route}|${statusClass}`;
+    }
     this.httpRequests.set(key, (this.httpRequests.get(key) ?? 0) + 1);
 
     this.latencyCount += 1;
@@ -43,11 +53,12 @@ export class GatewayMetricsService {
   }
 
   recordRateLimitBlocked(tier: string): void {
-    this.rateLimitBlocked.set(tier, (this.rateLimitBlocked.get(tier) ?? 0) + 1);
+    const safeTier = tier.slice(0, 48);
+    this.rateLimitBlocked.set(safeTier, (this.rateLimitBlocked.get(safeTier) ?? 0) + 1);
   }
 
   recordMediaProxy(tier: string, statusCode: number): void {
-    const key = `${tier}|${statusCode}`;
+    const key = `${tier.slice(0, 48)}|${statusCode}`;
     this.mediaProxyRequests.set(key, (this.mediaProxyRequests.get(key) ?? 0) + 1);
   }
 
@@ -59,7 +70,7 @@ export class GatewayMetricsService {
     for (const [key, count] of this.httpRequests.entries()) {
       const [method, route, statusClass] = key.split('|');
       lines.push(
-        `neira_http_requests_total{method="${method}",route="${route}",status_class="${statusClass}"} ${count}`,
+        `neira_http_requests_total{method="${escapePrometheusLabel(method)}",route="${escapePrometheusLabel(route)}",status_class="${escapePrometheusLabel(statusClass)}"} ${count}`,
       );
     }
 
@@ -77,14 +88,16 @@ export class GatewayMetricsService {
     lines.push('# HELP neira_rate_limit_blocked_total Requests blocked by Redis rate limiting');
     lines.push('# TYPE neira_rate_limit_blocked_total counter');
     for (const [tier, count] of this.rateLimitBlocked.entries()) {
-      lines.push(`neira_rate_limit_blocked_total{tier="${tier}"} ${count}`);
+      lines.push(`neira_rate_limit_blocked_total{tier="${escapePrometheusLabel(tier)}"} ${count}`);
     }
 
     lines.push('# HELP neira_media_proxy_requests_total Media proxy requests by tier and status');
     lines.push('# TYPE neira_media_proxy_requests_total counter');
     for (const [key, count] of this.mediaProxyRequests.entries()) {
       const [tier, status] = key.split('|');
-      lines.push(`neira_media_proxy_requests_total{tier="${tier}",status="${status}"} ${count}`);
+      lines.push(
+        `neira_media_proxy_requests_total{tier="${escapePrometheusLabel(tier)}",status="${escapePrometheusLabel(status)}"} ${count}`,
+      );
     }
 
     const mem = process.memoryUsage();

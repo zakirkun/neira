@@ -190,3 +190,110 @@ test('MediaProxyService streamRawUpload verifies signed ticket, rejects oversize
   assert.equal(result.eTag, '"etag-upload-1"');
   assert.equal(result.bytesUploaded, 7);
 });
+
+test('MediaProxyService requires auth on private DM assets and blocks restricted videos or disabled downloads', async () => {
+  const blockedKeys = new Set(['video:blocked:vid-private', 'video:nodownload:vid-nodl']);
+  const redis = {
+    incrementRateLimit: async () => ({ count: 1, ttlSec: 60 }),
+    get: async (key: string) => (blockedKeys.has(key) ? '1' : null),
+  } as unknown as GatewayRedisService;
+
+  const service = new MediaProxyService(redis, {
+    send: async () => ({
+      Body: Readable.from([Buffer.from('ok')]),
+      ContentLength: 2,
+    }),
+  });
+
+  // Unauthenticated DM attachment rejected with 401 and Cache-Control: private, no-store
+  const anonReq = Object.assign(new EventEmitter(), {
+    ip: '10.0.0.5',
+    headers: {},
+  }) as unknown as AuthenticatedRequest;
+  const dmRes = createMockResponse();
+  await assert.rejects(
+    () =>
+      service.streamObject({
+        bucket: MINIO_BUCKETS.ASSETS,
+        rawPath: 'dm/conv-1/msg-1.webp',
+        req: anonReq,
+        res: dmRes.res,
+      }),
+    UnauthorizedException,
+  );
+  assert.equal(dmRes.headers['Cache-Control'], 'private, no-store');
+
+  // Blocked / removed / private video rejected with 403
+  await assert.rejects(
+    () =>
+      service.streamObject({
+        bucket: MINIO_BUCKETS.MEDIA,
+        rawPath: 'videos/vid-private/master.m3u8',
+        req: anonReq,
+        res: createMockResponse().res,
+      }),
+    ForbiddenException,
+  );
+
+  // Disabled download.mp4 rejected with 403
+  await assert.rejects(
+    () =>
+      service.streamObject({
+        bucket: MINIO_BUCKETS.MEDIA,
+        rawPath: 'videos/vid-nodl/download.mp4',
+        req: anonReq,
+        res: createMockResponse().res,
+      }),
+    ForbiddenException,
+  );
+});
+
+test('MediaProxyService enforces single-use upload ticket jti and rejects replay', async () => {
+  const claimed = new Set<string>();
+  const redis = {
+    incrementRateLimit: async () => ({ count: 1, ttlSec: 60 }),
+    setNx: async (k: string) => {
+      if (claimed.has(k)) return false;
+      claimed.add(k);
+      return true;
+    },
+  } as unknown as GatewayRedisService;
+
+  const service = new MediaProxyService(redis, {
+    send: async () => ({ ETag: '"etag-once"' }),
+  });
+
+  const ticket = signMediaUploadTicket({
+    videoId: 'vid-once',
+    authorId: 'usr-1',
+    rawObjectKey: 'raw/usr-1/vid-once/source.mp4',
+    contentType: 'video/mp4',
+    maxBytes: 1000,
+  });
+
+  const makeReq = () =>
+    Object.assign(Readable.from([Buffer.from('mp4data')]), {
+      ip: '10.0.0.1',
+      headers: { 'content-length': '7', 'content-type': 'video/mp4' },
+    }) as unknown as AuthenticatedRequest;
+
+  const first = await service.streamRawUpload({
+    videoId: 'vid-once',
+    token: ticket,
+    req: makeReq(),
+    res: createMockResponse().res,
+  });
+  assert.equal(first.videoId, 'vid-once');
+
+  // Replaying same ticket must fail with 401 UPLOAD_TICKET_REPLAYED
+  await assert.rejects(
+    () =>
+      service.streamRawUpload({
+        videoId: 'vid-once',
+        token: ticket,
+        req: makeReq(),
+        res: createMockResponse().res,
+      }),
+    UnauthorizedException,
+  );
+});

@@ -117,9 +117,10 @@ export class EngagementController {
   @HttpCode(200)
   async trackShare(
     @Param('id') videoId: string,
+    @Headers('x-user-id') viewerId: string | undefined,
     @Req() req: RequestWithCorrelation,
   ): Promise<ApiResponse<ShareTrackResponseDto>> {
-    const data = await this.engagementService.trackShare(videoId);
+    const data = await this.engagementService.trackShare(videoId, viewerId);
     return this.ok(data, req);
   }
 
@@ -221,6 +222,18 @@ export class EngagementController {
     @Req() req: RequestWithCorrelation,
   ): Promise<ApiResponse<WatchBatchResponseDto>> {
     const data = await this.engagementService.ingestWatchBatch(userId, body);
+    return this.ok(data, req);
+  }
+
+  @Post('reports')
+  @HttpCode(202)
+  async submitReport(
+    @Body() body: unknown,
+    @Headers('x-user-id') userId: string | undefined,
+    @Req() req: RequestWithCorrelation,
+  ): Promise<ApiResponse<{ reportId: string; status: 'SUBMITTED' }>> {
+    if (!userId) throw new UnauthorizedException({ code: 'UNAUTHORIZED', message: 'Missing user context' });
+    const data = await this.engagementService.submitReport(userId, body, req.correlationId);
     return this.ok(data, req);
   }
 

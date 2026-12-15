@@ -1,20 +1,27 @@
 import { execFile } from 'node:child_process';
-import { createWriteStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { Injectable } from '@nestjs/common';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import {
+  MAX_UPLOAD_SIZE_BYTES,
   MINIO_BUCKETS,
   type MediaTranscodeCompletedPayload,
   type MediaTranscodeRequestedPayload,
 } from '@neira/contracts';
-import { createServiceLogger } from '@neira/common';
-import { probeVideoFile } from './ffprobe.service';
+import { createServiceLogger, resolveRequiredSecret } from '@neira/common';
+import { assertFileMagicBytes, probeVideoFile } from './ffprobe.service';
 import {
   buildAnimatedPreviewArgs,
   buildAudioWaveformPcmArgs,
@@ -31,6 +38,35 @@ import {
 import { rgbaToThumbHashBase64 } from './thumbhash.util';
 
 const execFileAsync = promisify(execFile);
+const STRICT_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_RAW_OBJECT_KEY_PATTERN =
+  /^raw\/[0-9a-f-]{8,64}\/[0-9a-f-]{8,64}\/source\.(mp4|mov|webm|mkv)$/i;
+
+export function validateTranscodeJobPaths(
+  videoId: string,
+  rawObjectKey: string,
+  scratchRoot: string,
+): { jobDir: string; hlsDir: string; sourcePath: string } {
+  if (!STRICT_UUID_PATTERN.test(videoId)) {
+    throw new Error('INVALID_MEDIA: videoId must be a valid UUID');
+  }
+  if (!SAFE_RAW_OBJECT_KEY_PATTERN.test(rawObjectKey) || rawObjectKey.includes('..')) {
+    throw new Error('INVALID_MEDIA: rawObjectKey has invalid format or path traversal');
+  }
+
+  const resolvedRoot = path.resolve(scratchRoot);
+  const jobDir = path.resolve(resolvedRoot, `${videoId}_${randomUUID()}`);
+  if (!jobDir.startsWith(`${resolvedRoot}${path.sep}`)) {
+    throw new Error('INVALID_MEDIA: Scratch path escapes scratch root');
+  }
+
+  return {
+    jobDir,
+    hlsDir: path.join(jobDir, 'hls'),
+    sourcePath: path.join(jobDir, 'source.mp4'),
+  };
+}
 
 @Injectable()
 export class TranscoderPipeline {
@@ -48,8 +84,16 @@ export class TranscoderPipeline {
       region: 'us-east-1',
       forcePathStyle: true,
       credentials: {
-        accessKeyId: process.env.MINIO_ACCESS_KEY ?? 'neira_minio_access',
-        secretAccessKey: process.env.MINIO_SECRET_KEY ?? 'neira_minio_secret_key',
+        accessKeyId: resolveRequiredSecret(['MINIO_ACCESS_KEY'], {
+          devFallback: 'neira_minio_access',
+          minLength: 8,
+          label: 'MINIO_ACCESS_KEY',
+        }),
+        secretAccessKey: resolveRequiredSecret(['MINIO_SECRET_KEY'], {
+          devFallback: 'neira_minio_secret_key',
+          minLength: 8,
+          label: 'MINIO_SECRET_KEY',
+        }),
       },
     });
     this.publicMediaBaseUrl = (
@@ -59,14 +103,17 @@ export class TranscoderPipeline {
   }
 
   async execute(job: MediaTranscodeRequestedPayload): Promise<MediaTranscodeCompletedPayload> {
-    const jobDir = path.join(this.scratchRoot, job.videoId);
-    const hlsDir = path.join(jobDir, 'hls');
-    const sourcePath = path.join(jobDir, 'source.mp4');
+    const { jobDir, hlsDir, sourcePath } = validateTranscodeJobPaths(
+      job.videoId,
+      job.rawObjectKey,
+      this.scratchRoot,
+    );
 
     await fs.mkdir(hlsDir, { recursive: true });
 
     try {
       await this.downloadRawObject(job.rawObjectKey, sourcePath);
+      await assertFileMagicBytes(sourcePath);
       const probed = await probeVideoFile(sourcePath);
 
       const { rungs, args: hlsArgs } = buildCmafHlsArgs({
@@ -155,8 +202,23 @@ export class TranscoderPipeline {
     }
   }
 
+  async hasExistingOutput(videoId: string): Promise<boolean> {
+    if (!STRICT_UUID_PATTERN.test(videoId)) return false;
+    try {
+      await this.s3.send(
+        new HeadObjectCommand({
+          Bucket: MINIO_BUCKETS.MEDIA,
+          Key: `videos/${videoId}/master.m3u8`,
+        }),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async runFfmpeg(args: string[]): Promise<void> {
-    await execFileAsync('ffmpeg', args, {
+    await execFileAsync('ffmpeg', ['-nostdin', '-protocol_whitelist', 'file,pipe', ...args], {
       timeout: 120_000,
       maxBuffer: 10 * 1024 * 1024,
     });
@@ -169,16 +231,40 @@ export class TranscoderPipeline {
     if (!res.Body) {
       throw new Error(`EMPTY_RAW_OBJECT: ${objectKey}`);
     }
-    await pipeline(res.Body as Readable, createWriteStream(destinationPath));
+    if (typeof res.ContentLength === 'number' && res.ContentLength > MAX_UPLOAD_SIZE_BYTES) {
+      throw new Error(
+        `INVALID_MEDIA: Raw object exceeds max upload limit (${res.ContentLength} > ${MAX_UPLOAD_SIZE_BYTES})`,
+      );
+    }
+
+    let bytesRead = 0;
+    const byteLimiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytesRead += chunk.length;
+        if (bytesRead > MAX_UPLOAD_SIZE_BYTES) {
+          callback(
+            new Error(
+              `INVALID_MEDIA: Streamed raw object exceeded max upload limit (${MAX_UPLOAD_SIZE_BYTES} bytes)`,
+            ),
+          );
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+
+    await pipeline(res.Body as Readable, byteLimiter, createWriteStream(destinationPath));
   }
 
   private async uploadFile(localPath: string, targetKey: string): Promise<void> {
-    const body = await fs.readFile(localPath);
+    const stat = await fs.stat(localPath);
+    const stream = createReadStream(localPath);
     await this.s3.send(
       new PutObjectCommand({
         Bucket: MINIO_BUCKETS.MEDIA,
         Key: targetKey,
-        Body: body,
+        Body: stream,
+        ContentLength: stat.size,
         ContentType: resolveMediaContentType(targetKey),
         CacheControl: 'public, max-age=31536000, immutable',
       }),
@@ -186,15 +272,30 @@ export class TranscoderPipeline {
   }
 
   private async uploadDirectory(localDir: string, remotePrefix: string): Promise<void> {
-    const entries = await fs.readdir(localDir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(localDir, entry.name);
-      const nextKey = `${remotePrefix}/${entry.name}`;
-      if (entry.isDirectory()) {
-        await this.uploadDirectory(fullPath, nextKey);
-      } else {
-        await this.uploadFile(fullPath, nextKey);
+    const files: Array<{ localPath: string; targetKey: string }> = [];
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = path.join(dir, entry.name);
+        const nextKey = `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) {
+          await walk(fullPath, nextKey);
+        } else {
+          files.push({ localPath: fullPath, targetKey: nextKey });
+        }
       }
-    }
+    };
+    await walk(localDir, remotePrefix);
+
+    const concurrency = 8;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, files.length) }, async () => {
+      while (cursor < files.length) {
+        const current = files[cursor++];
+        if (!current) break;
+        await this.uploadFile(current.localPath, current.targetKey);
+      }
+    });
+    await Promise.all(workers);
   }
 }

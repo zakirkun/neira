@@ -36,6 +36,20 @@ class AuthRepository {
   final ClientBootTokenStore bootTokenStore;
   final DeviceIdentityService deviceIdentity;
 
+  Future<Map<String, dynamic>> _deviceSessionMeta() async {
+    try {
+      final identity = await deviceIdentity.getOrCreateIdentity();
+      final platform = deviceIdentity.detectPlatform();
+      return {
+        'deviceId': identity.deviceId,
+        'deviceName': 'Neira Mobile ($platform)',
+        'platform': platform,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// Acquires a hardened per-device `ngw_v2` gateway token (1 device = 1 active unique token)
   /// authenticated by this device's persistent Ed25519 key pair during splash boot.
   Future<String> acquireClientBootToken({
@@ -189,6 +203,7 @@ class AuthRepository {
     String? captchaAnswer,
   }) async {
     try {
+      final deviceMeta = await _deviceSessionMeta();
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/login',
         data: {
@@ -197,6 +212,7 @@ class AuthRepository {
           'captchaToken': ?captchaToken,
           'captchaChallengeId': ?captchaChallengeId,
           'captchaAnswer': ?captchaAnswer,
+          ...deviceMeta,
         },
       );
       final data = res.data?['data'] as Map<String, dynamic>;
@@ -233,11 +249,13 @@ class AuthRepository {
     required String code,
   }) async {
     try {
+      final deviceMeta = await _deviceSessionMeta();
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/2fa/verify-login',
         data: {
           'twoFactorChallengeToken': twoFactorChallengeToken,
           'code': code,
+          ...deviceMeta,
         },
       );
       return _persistAuthData(res.data!['data'] as Map<String, dynamic>);
@@ -272,7 +290,8 @@ class AuthRepository {
   }
 
   Future<void> resetPassword({
-    required String phone,
+    String? resetToken,
+    String? phone,
     required String code,
     required String newPassword,
   }) async {
@@ -280,7 +299,9 @@ class AuthRepository {
       await dio.post<Map<String, dynamic>>(
         '/auth/forgot-password/reset',
         data: {
-          'phone': phone,
+          if (resetToken != null && resetToken.isNotEmpty)
+            'resetToken': resetToken,
+          if (phone != null && phone.isNotEmpty) 'phone': phone,
           'code': code,
           'newPassword': newPassword,
         },
@@ -298,12 +319,14 @@ class AuthRepository {
     required String password,
     String? email,
     String? avatarUrl,
+    String? dateOfBirth,
     String? googleSignupToken,
     String? captchaToken,
   }) async {
     try {
       final trimmedEmail = email?.trim();
       final trimmedAvatar = avatarUrl?.trim();
+      final deviceMeta = await _deviceSessionMeta();
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/register',
         data: {
@@ -316,8 +339,11 @@ class AuthRepository {
             'email': trimmedEmail,
           if (trimmedAvatar != null && trimmedAvatar.isNotEmpty)
             'avatarUrl': trimmedAvatar,
+          if (dateOfBirth != null && dateOfBirth.isNotEmpty)
+            'dateOfBirth': dateOfBirth,
           'googleSignupToken': ?googleSignupToken,
           'captchaToken': ?captchaToken,
+          ...deviceMeta,
         },
       );
       return _persistAuthData(res.data!['data'] as Map<String, dynamic>);
@@ -333,12 +359,22 @@ class AuthRepository {
     }
 
     try {
+      final deviceMeta = await _deviceSessionMeta();
       final res = await dio.post<Map<String, dynamic>>(
         '/auth/google',
-        data: {'idToken': idToken},
+        data: {'idToken': idToken, ...deviceMeta},
       );
       final data = res.data?['data'] as Map<String, dynamic>;
       final isNewUser = data['isNewUser'] as bool? ?? false;
+
+      if (!isNewUser && data['twoFactorChallenge'] is Map<String, dynamic>) {
+        return GoogleSignInOutcome(
+          requiresOnboarding: false,
+          twoFactorChallenge: TwoFactorChallenge.fromJson(
+            data['twoFactorChallenge'] as Map<String, dynamic>,
+          ),
+        );
+      }
 
       if (!isNewUser && data['auth'] is Map<String, dynamic>) {
         final user = await _persistAuthData(
@@ -366,10 +402,30 @@ class AuthRepository {
     }
   }
 
+  /// Restores an authenticated user session from secure storage.
+  /// Supports refresh-only recovery if the access token is absent or expired
+  /// while a valid refresh token remains stored.
   Future<NeiraUser?> restoreSession() async {
-    final token = await tokenStorage.getAccessToken();
-    if (token == null || token.isEmpty) return null;
+    final accessToken = await tokenStorage.getAccessToken();
+    final refreshToken = await tokenStorage.getRefreshToken();
+    final hasAccess = accessToken != null && accessToken.isNotEmpty;
+    final hasRefresh = refreshToken != null && refreshToken.isNotEmpty;
+
+    if (!hasAccess && !hasRefresh) return null;
+
     try {
+      if (!hasAccess && hasRefresh) {
+        final refreshRes = await dio.post<Map<String, dynamic>>(
+          '/auth/refresh',
+          data: {'refreshToken': refreshToken},
+        );
+        final payload = refreshRes.data?['data'] as Map<String, dynamic>?;
+        if (payload != null && payload['tokens'] is Map<String, dynamic>) {
+          return _persistAuthData(payload);
+        }
+        return null;
+      }
+
       final res = await dio.get<Map<String, dynamic>>('/users/me');
       final data = res.data?['data'] as Map<String, dynamic>?;
       return data != null ? NeiraUser.fromJson(data) : null;
@@ -381,7 +437,11 @@ class AuthRepository {
   Future<void> logout() async {
     final refreshToken = await tokenStorage.getRefreshToken();
     try {
-      await dio.post<void>('/auth/logout', data: {'refreshToken': refreshToken});
+      final payload = <String, dynamic>{};
+      if (refreshToken != null && refreshToken.isNotEmpty) {
+        payload['refreshToken'] = refreshToken;
+      }
+      await dio.post<void>('/auth/logout', data: payload);
     } catch (_) {
       // Clear local credentials even if network is offline
     } finally {

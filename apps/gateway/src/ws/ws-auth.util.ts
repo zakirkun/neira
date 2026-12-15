@@ -1,8 +1,7 @@
 import jwt from 'jsonwebtoken';
+import { resolveRequiredSecret } from '@neira/common';
 import type { JwtAccessPayload } from '@neira/contracts';
-import { extractBearerToken } from '../auth/jwt-auth.guard';
-
-export const WS_FANOUT_CHANNEL = 'neira:ws:fanout';
+export { WS_FANOUT_CHANNEL } from '../common/redis.service';
 
 export function userRoomName(userId: string): string {
   return `user:${userId}`;
@@ -18,15 +17,19 @@ export function extractWsToken(handshake: {
   }
   const headerAuth = handshake.headers?.authorization;
   if (typeof headerAuth === 'string') {
-    return extractBearerToken(headerAuth);
+    const match = /^Bearer\s+(.+)$/i.exec(headerAuth.trim());
+    return match ? match[1].trim() : null;
   }
   return null;
 }
 
 export function verifyWsAccessToken(
   token: string,
-  secret = process.env.JWT_ACCESS_SECRET ??
-    'dev_neira_access_secret_replace_in_production_32chars',
+  secret = resolveRequiredSecret(['JWT_ACCESS_SECRET'], {
+    devFallback: 'dev_neira_access_secret_replace_in_production_32chars',
+    minLength: 32,
+    label: 'JWT_ACCESS_SECRET',
+  }),
 ): JwtAccessPayload {
   const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
   if (typeof decoded === 'string' || !decoded.sub || !decoded.jti) {

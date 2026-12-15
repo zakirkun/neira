@@ -111,6 +111,7 @@ class _FakeAuthRepository extends AuthRepository {
     required String password,
     String? email,
     String? avatarUrl,
+    String? dateOfBirth,
     String? googleSignupToken,
     String? captchaToken,
   }) async {

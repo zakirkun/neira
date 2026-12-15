@@ -44,22 +44,26 @@ export class PlacesService {
       });
     }
 
-    const radiusMeters = Math.min(Math.max(1, params.radiusKm ?? 50), 500) * 1000;
-    const limit = Math.min(Math.max(1, params.limit ?? 20), 50);
+    const safeRadiusKm =
+      typeof params.radiusKm === 'number' && Number.isFinite(params.radiusKm) ? params.radiusKm : 50;
+    const safeLimit =
+      typeof params.limit === 'number' && Number.isFinite(params.limit) ? params.limit : 20;
+    const radiusMeters = Math.min(Math.max(1, safeRadiusKm), 500) * 1000;
+    const limit = Math.min(Math.max(1, Math.floor(safeLimit)), 50);
 
     const rows = await socialDb
       .select()
       .from(places)
       .where(
         sql`ST_DWithin(
-          COALESCE(${places.location}::geography, ST_SetSRID(ST_MakePoint(${places.longitude}, ${places.latitude}), 4326)::geography),
+          ${places.location},
           ST_SetSRID(ST_MakePoint(${params.lng}, ${params.lat}), 4326)::geography,
           ${radiusMeters}
         )`,
       )
       .orderBy(
         sql`ST_Distance(
-          COALESCE(${places.location}::geography, ST_SetSRID(ST_MakePoint(${places.longitude}, ${places.latitude}), 4326)::geography),
+          ${places.location},
           ST_SetSRID(ST_MakePoint(${params.lng}, ${params.lat}), 4326)::geography
         ) ASC`,
       )

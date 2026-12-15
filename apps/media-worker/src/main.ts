@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { createServiceLogger } from '@neira/common';
+import { createServiceLogger, loadRootEnv } from '@neira/common';
 import { AppModule } from './app.module';
+
+loadRootEnv();
 
 async function bootstrap() {
   const logger = createServiceLogger('media-worker-service');

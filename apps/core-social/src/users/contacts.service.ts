@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, inArray, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { hashPhoneForContactMatch } from '@neira/common';
+import { hashPhoneForContactMatch, pepperContactPhoneHash } from '@neira/common';
 import type { MatchedContactUserDto } from '@neira/contracts';
 import { socialDb } from '../db/client';
 import { follows, userBlocks, users } from '../db/schema';
@@ -44,6 +44,17 @@ export class ContactsService {
     const hashes = collectContactHashes(dto);
     if (hashes.length === 0) return [];
 
+    // Match server-peppered hashes (v2) as well as legacy unpeppered hashes for smooth migration
+    const lookupHashes = new Set<string>();
+    const storedToClientHash = new Map<string, string>();
+    for (const clientHash of hashes) {
+      const peppered = pepperContactPhoneHash(clientHash);
+      lookupHashes.add(peppered);
+      lookupHashes.add(clientHash);
+      storedToClientHash.set(peppered, clientHash);
+      storedToClientHash.set(clientHash, clientHash);
+    }
+
     const matchedUsers = await socialDb
       .select({
         id: users.id,
@@ -56,7 +67,7 @@ export class ContactsService {
       .from(users)
       .where(
         and(
-          inArray(users.phoneHash, hashes),
+          inArray(users.phoneHash, Array.from(lookupHashes)),
           eq(users.status, 'ACTIVE'),
           ne(users.id, viewerId),
         ),
@@ -80,7 +91,13 @@ export class ContactsService {
       socialDb
         .select({ followingId: follows.followingId })
         .from(follows)
-        .where(and(eq(follows.followerId, viewerId), inArray(follows.followingId, candidateIds))),
+        .where(
+          and(
+            eq(follows.followerId, viewerId),
+            eq(follows.status, 'ACTIVE'),
+            inArray(follows.followingId, candidateIds),
+          ),
+        ),
     ]);
 
     const blockedSet = new Set<string>();
@@ -98,7 +115,7 @@ export class ContactsService {
         avatarUrl: u.avatarUrl,
         isVerified: u.isVerified,
         isFollowing: followingSet.has(u.id),
-        phoneHash: u.phoneHash!,
+        phoneHash: storedToClientHash.get(u.phoneHash!) ?? u.phoneHash!,
       }));
   }
 }

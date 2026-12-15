@@ -8,11 +8,28 @@ function getGatewayBaseUrl(): string {
 }
 
 function getAdminInternalKey(): string {
-  return (
-    env.ADMIN_INTERNAL_API_KEY ??
-    env.ADMIN_JWT_SECRET ??
-    'dev_neira_admin_secret_replace_in_production_32chars'
-  );
+  const configured =
+    env.ADMIN_INTERNAL_API_KEY?.trim() || env.ADMIN_JWT_SECRET?.trim() || '';
+
+  if (configured.length >= 32) {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      configured.toLowerCase().startsWith('dev_neira_')
+    ) {
+      throw new Error(
+        'FATAL_SECURITY_CONFIG: Replace dev_neira_* ADMIN_INTERNAL_API_KEY/ADMIN_JWT_SECRET in production',
+      );
+    }
+    return configured;
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'FATAL_SECURITY_CONFIG: ADMIN_INTERNAL_API_KEY or ADMIN_JWT_SECRET (min 32 chars) must be configured in production',
+    );
+  }
+
+  return 'dev_neira_admin_secret_replace_in_production_32chars';
 }
 
 export class AdminGatewayError extends Error {
@@ -80,11 +97,12 @@ export async function adminGatewayRequest<T>(
     );
   }
 
-  if (!parsed.success) {
+  if (!parsed?.success) {
+    const errObj = (parsed as ApiErrorResponse | null)?.error;
     throw new AdminGatewayError(
-      parsed.error.message ?? `Admin API error (HTTP ${res.status})`,
+      errObj?.message ?? `Admin API error (HTTP ${res.status})`,
       res.status,
-      parsed.error.code ?? 'ADMIN_API_ERROR',
+      errObj?.code ?? 'ADMIN_API_ERROR',
     );
   }
 
