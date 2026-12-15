@@ -33,6 +33,7 @@ COPY --from=builder --chown=node:node /app/apps/media-worker/package.json ./apps
 COPY --from=builder --chown=node:node /app/apps/media-worker/node_modules ./apps/media-worker/node_modules
 COPY --from=builder --chown=node:node /app/apps/media-worker/dist ./apps/media-worker/dist
 
+RUN mkdir -p /app/logs && chown -R node:node /app/logs
 USER node
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD pgrep -f "apps/media-worker/dist/main.js" >/dev/null 2>&1 || exit 1

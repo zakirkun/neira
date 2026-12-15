@@ -30,6 +30,7 @@ COPY --from=builder --chown=node:node /app/apps/admin-rbac/node_modules ./apps/a
 COPY --from=builder --chown=node:node /app/apps/admin-rbac/drizzle ./apps/admin-rbac/drizzle
 COPY --from=builder --chown=node:node /app/apps/admin-rbac/dist ./apps/admin-rbac/dist
 
+RUN mkdir -p /app/logs && chown -R node:node /app/logs
 USER node
 EXPOSE 3002
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \

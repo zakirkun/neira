@@ -1,6 +1,11 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { createServiceLogger, loadRootEnv, resolveRequiredSecret } from '@neira/common';
+import {
+  createNestLoggerAdapter,
+  createServiceLogger,
+  loadRootEnv,
+  resolveRequiredSecret,
+} from '@neira/common';
 import { AppModule } from './app.module';
 
 loadRootEnv();
@@ -14,11 +19,13 @@ async function bootstrap() {
 
   const logger = createServiceLogger('media-worker-service');
   const app = await NestFactory.createApplicationContext(AppModule, { bufferLogs: true });
+  app.useLogger(createNestLoggerAdapter(logger));
+  app.flushLogs();
   app.enableShutdownHooks();
   logger.info('Neira Media Transcoding Worker started');
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start media-worker-service', err);
+  createServiceLogger('media-worker-service').fatal({ err }, 'Failed to start media-worker-service');
   process.exit(1);
 });

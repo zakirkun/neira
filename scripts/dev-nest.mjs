@@ -39,7 +39,17 @@ function spawnApp() {
   if (existsSync(envFile)) nodeArgs.push(`--env-file-if-exists=${envFile}`);
   nodeArgs.push(entry);
   console.log(`[dev-nest] starting: node ${nodeArgs.join(' ')}`);
-  const child = track(spawn(process.execPath, nodeArgs, { cwd: appDir, stdio: 'inherit' }));
+  const child = track(
+    spawn(process.execPath, nodeArgs, {
+      cwd: appDir,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        LOG_DIR: process.env.LOG_DIR || path.join(repoRoot, 'logs'),
+        LOG_TO_FILE: process.env.LOG_TO_FILE || 'true',
+      },
+    }),
+  );
   app = child;
   child.on('exit', (code) => {
     if (app === child) app = null;

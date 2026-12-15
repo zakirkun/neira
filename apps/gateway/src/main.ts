@@ -3,6 +3,8 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { NestFactory } from '@nestjs/core';
 import {
   correlationIdMiddleware,
+  createHttpLoggingMiddleware,
+  createNestLoggerAdapter,
   createServiceLogger,
   GlobalExceptionFilter,
   loadRootEnv,
@@ -45,6 +47,8 @@ async function bootstrap() {
 
   const logger = createServiceLogger('gateway-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true, bodyParser: false });
+  app.useLogger(createNestLoggerAdapter(logger));
+  app.flushLogs();
 
   const expressApp = app.getHttpAdapter().getInstance() as Express;
   expressApp.set('trust proxy', 1);
@@ -76,6 +80,7 @@ async function bootstrap() {
   });
   app.use(securityHeadersMiddleware);
   app.use(correlationIdMiddleware);
+  app.use(createHttpLoggingMiddleware(logger));
   app.useGlobalFilters(new GlobalExceptionFilter(logger));
   app.enableShutdownHooks();
 
@@ -85,6 +90,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start gateway-service', err);
+  createServiceLogger('gateway-service').fatal({ err }, 'Failed to start gateway-service');
   process.exit(1);
 });

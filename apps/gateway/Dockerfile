@@ -29,6 +29,7 @@ COPY --from=builder --chown=node:node /app/apps/gateway/package.json ./apps/gate
 COPY --from=builder --chown=node:node /app/apps/gateway/node_modules ./apps/gateway/node_modules
 COPY --from=builder --chown=node:node /app/apps/gateway/dist ./apps/gateway/dist
 
+RUN mkdir -p /app/logs && chown -R node:node /app/logs
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \

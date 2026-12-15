@@ -30,6 +30,27 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Strip unused plugin ABIs when Flutter targets a specific architecture (e.g. x86_64 emulator).
+        // Prevents bundling 150MB+ of unused ARM FFmpeg/libmpv .so libraries into emulator debug APKs.
+        val targetPlatformsProp = project.findProperty("target-platform")?.toString()
+        if (!targetPlatformsProp.isNullOrBlank()) {
+            val mappedAbis = targetPlatformsProp.split(",").mapNotNull { platform ->
+                when (platform.trim()) {
+                    "android-arm" -> "armeabi-v7a"
+                    "android-arm64" -> "arm64-v8a"
+                    "android-x86" -> "x86"
+                    "android-x64" -> "x86_64"
+                    else -> null
+                }
+            }
+            if (mappedAbis.isNotEmpty()) {
+                ndk {
+                    abiFilters.clear()
+                    abiFilters.addAll(mappedAbis)
+                }
+            }
+        }
     }
 
     signingConfigs {

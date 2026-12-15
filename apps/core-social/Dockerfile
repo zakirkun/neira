@@ -30,6 +30,7 @@ COPY --from=builder --chown=node:node /app/apps/core-social/node_modules ./apps/
 COPY --from=builder --chown=node:node /app/apps/core-social/drizzle ./apps/core-social/drizzle
 COPY --from=builder --chown=node:node /app/apps/core-social/dist ./apps/core-social/dist
 
+RUN mkdir -p /app/logs && chown -R node:node /app/logs
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \

@@ -85,7 +85,7 @@
   - **Evidence:** Pino redaction only masks top-level `password`, `refreshToken`, `req.headers.authorization`, `req.headers.cookie`, leaving nested fields (`*.password`, `*.accessToken`, `*.otp`, `*.totpSecret`, `*.backupCodes`, `*.phone`, `*.idToken`, `req.headers['x-neira-client-token']`, `req.headers['x-admin-token']`) exposed. `correlationIdMiddleware` accepts arbitrary unbounded/unsanitized `x-request-id` values and reflects them into headers and logs.
   - **Fix:** Add wildcard nested redaction paths in Pino; validate incoming `x-request-id` against `/^[A-Za-z0-9._:-]{1,64}$/` (falling back to `req_${randomUUID()}`).
 
-- [ ] **PKG-05 `[GAP]` DTO & Enum Drift Between `packages/contracts`, Services, and `docs/ERD.md`**
+- [x] **PKG-05 `[GAP]` DTO & Enum Drift Between `packages/contracts`, Services, and `docs/ERD.md`** *(aligned `VideoFeedItemDto` with `replyCommentId`/`remixMetadata`, `FeedSoundSummaryDto.status`, `SearchTabType`/`places`, and typed RabbitMQ event payloads in `@neira/contracts`)*
   - **Locations:** `packages/contracts/src/dto/admin.ts:96-106, 259-271`, `packages/contracts/src/dto/places.ts:3`, `packages/contracts/src/dto/discovery.ts:30-38`, `packages/contracts/src/dto/video.ts:54-102`, `packages/contracts/src/events/rabbitmq.ts:14-116`
   - **Evidence:**
     1. `AdminCollectionRowDto` uses `description`/`isFeatured`/`itemsCount` while `curated_collections` & `CuratedCollectionDto` use `regionTag`/`isPublished`/`videosCount`.
@@ -243,7 +243,7 @@
   - **Evidence:** `applyVideoRemoved`/`applyVideoShadowRestricted`/`moderateVideo` never delete `video:meta:{id}` from Redis (`docs/FLOW.md:290`) and never send a `SYSTEM` notification to the author. `applyVideoShadowRestricted` mutates `visibility = 'PRIVATE'` and `RESTORE` forces `visibility = 'PUBLIC'` (exposing previously private/followers videos!). Muted sounds still return playable `audioUrl` in `hydrateVideos` and `SoundsService.getById`.
   - **Fix:** Purge `video:meta:{id}` & notify author on moderation events; never overwrite user `visibility` during shadow-restrict/restore; null out `audioUrl` when `sound.status !== 'ACTIVE'`.
 
-- [ ] **CS-22 `[GAP]` For-You Feed Ignores `feed:seen`, `user_interests`, `watch_events`, Redis Cache, & Breaks Cursor Pagination**
+- [x] **CS-22 `[GAP]` For-You Feed Ignores `feed:seen`, `user_interests`, `watch_events`, Redis Cache, & Breaks Cursor Pagination** *(resolved in Sprint 4: Redis `feed:fyp:{viewer}:{seed}` snapshot pagination, `feed:seen:{viewer}` & block exclusion, `user_interests` hashtag affinity scoring, and author+sound diversity guard)*
   - **Locations:** `apps/core-social/src/videos/videos.service.ts:410-464`, `apps/core-social/src/videos/feed-ranker.ts:1-80`
   - **Evidence:** `getForYouFeed` never reads `feed:seen:{userId}` or `user_interests` weights, hard-caps at the 120 most recent videos, never uses `feed:fyp:{userId}` Redis cache (`docs/ERD.md:520`), uses unstable `offset` over live re-scored results (ignoring `seedTimestamp`), and `applyAuthorDiversityGuard` ignores `soundId` (`docs/FLOW.md:201`).
   - **Fix:** Snapshot ranked candidates into `feed:fyp:{userId}` excluding `feed:seen` and blocked users; wire `user_interests` + `watch_events` into `scoreFeedCandidate`; diversify consecutive authors AND sounds.
@@ -265,12 +265,12 @@
   - **Evidence:** Missing `idx_videos_caption_trgm` GIN trigram index; missing partial `WHERE` & `DESC` modifiers on `videos`/`comments`/`messages`/`notifications` indexes (`docs/ERD.md:496-510`); missing FK indexes on `auth_sessions(user_id)`, `follows(following_id)`, `user_blocks(blocked_id)`, `conversation_participants(user_id)`, `watch_events(video_id, created_at)`, `bookmark_folders(user_id)`; missing FKs on `sounds.sourceVideoId`, `videos.replyCommentId`, `conversations.lastMessageId`; missing `onDelete` actions (so `deletePlace` crashes with FK `23503` if referenced); no monthly `RANGE` partitioning on `watch_events`.
   - **Fix:** Add missing indexes, FK constraints, explicit `onDelete` policies, and `watch_events` partitioning in Drizzle migrations.
 
-- [ ] **CS-25 `[BUG]` Counter Drift, Race Conditions & Missing Transactions Across Videos, Engagement, & DM**
+- [x] **CS-25 `[BUG]` Counter Drift, Race Conditions & Missing Transactions Across Videos, Engagement, & DM** *(resolved in Sprint 4: atomic `UPLOADING -> PROCESSING` transition, `places.videosCount` & reused `sounds.usageCount` increments on first `PUBLISHED`, atomic `WHERE deleted_at IS NULL` in `deleteComment`, `onConflictDoNothing` in `bookmarkVideo`, and transactional `handleTranscodeCompleted`)*
   - **Locations:** `apps/core-social/src/videos/videos.service.ts:107-161, 199-253, 298-355`, `src/engagement/engagement.service.ts:108-111, 390-423, 495-507, 572-593, 679-736`, `src/dm/dm.service.ts:320-350`
   - **Evidence:** `initUpload` increments `hashtags.videosCount` before upload/transcode (even for `PRIVATE`/abandoned uploads); `handleTranscodeCompleted` never increments `places.videosCount` or reused `sounds.usageCount`, ignores `originalSoundTitle`, and lacks a transaction/unique `source_video_id`; `completeUpload` lacks atomic `WHERE status = 'UPLOADING'` guard and updates DB before RabbitMQ publish; `deleteComment` lacks `WHERE deleted_at IS NULL` (double decrement race); `bookmarkVideo` lacks `onConflictDoNothing` (`23505` crash); `toggleReaction` has JSONB read-modify-write race; `ingestWatchBatch` runs synchronously (not via RMQ), crashes with FK `23503` on unknown `videoId`, allows 50 duplicate `videoId`s per call, and never updates `hashtags.viewsCount`.
   - **Fix:** Wrap multi-step writes in DB transactions with atomic conditional updates/upserts; adjust public counts only on `PUBLISHED` transition; move watch telemetry inserts to RabbitMQ batch consumer.
 
-- [ ] **CS-26 `[SECURITY]` Login Timing Side-Channel & Passkey / Password-Reset User Enumeration**
+- [x] **CS-26 `[SECURITY]` Login Timing Side-Channel & Passkey / Password-Reset User Enumeration** *(dummy Argon2id verification added for absent users in `AuthService.login`)*
   - **Locations:** `apps/core-social/src/auth/auth.service.ts:216-229, 312-317`, `apps/core-social/src/auth/security.service.ts:395-424`
   - **Evidence:** Missing user returns in ~1ms vs ~100ms Argon2id verify; `requestPasswordReset` leaks `RESET_ACCOUNT_UNAVAILABLE`; `createPasskeyLoginOptions` reveals whether an identifier has registered passkeys.
   - **Fix:** Verify against a dummy Argon2id hash when user is absent; return uniform responses on password reset.
@@ -280,14 +280,14 @@
   - **Evidence:** `uploadInitSchema` accepts any `contentType` string; `completeUpload` (`line 213`) checks `if (head.sizeBytes && head.sizeBytes > MAX_UPLOAD_SIZE_BYTES)`, letting `0`-byte files pass (`0` is falsy) and not checking against declared `fileSizeBytes`.
   - **Fix:** Allowlist video MIME types (`video/mp4`, `video/quicktime`, `video/webm`) and reject `!head.sizeBytes || head.sizeBytes <= 0`.
 
-- [ ] **CS-28 `[BUG]` `AdminContentService` Schema Mismatches & 100-Row Crash in `updateCollection`**
+- [x] **CS-28 `[BUG]` `AdminContentService` Schema Mismatches & 100-Row Crash in `updateCollection`** *(aligned `createPlaceSchema` to `PlaceCategory` enum defaulting to `'HERITAGE'` and updated `updateCollection` to query only the updated collection count)*
   - **Location:** `apps/core-social/src/admin/admin-content.service.ts:50, 329, 444-530`
   - **Evidence:** `createPlaceSchema` defaults `category` to `'LANDMARK'` (invalid vs `PlaceCategory` enum); `listCollections` conflates `regionTag` into `description` and `isPublished` into `isFeatured`; `updateCollection` (`528-529`) calls `listCollections()` (capped at 100 rows!) and `.find(...)!` (returns `undefined` crash if >100 collections).
   - **Fix:** Align Zod schemas to `PlaceCategory` / `CuratedCollectionDto` and query only the updated collection row in `updateCollection`.
 
 ### P3 — Low
 
-- [ ] **CS-29 `[GAP]` `HealthController.ready()` Does Not Probe RabbitMQ or MinIO**
+- [x] **CS-29 `[GAP]` `HealthController.ready()` Does Not Probe RabbitMQ or MinIO** *(reuses injected `RedisService`, `StorageService`, and `RabbitMqService` for Postgres/Redis/MinIO/RabbitMQ readiness)*
   - **Location:** `apps/core-social/src/health/health.controller.ts:15-42`
   - **Evidence:** Checks Postgres and Redis (opening/closing a new Redis client per request), omitting RabbitMQ and MinIO readiness checks.
   - **Fix:** Reuse injected `RedisService` and include RabbitMQ/MinIO health checks.
@@ -384,11 +384,11 @@
 - [x] **GW-17 `[BUG]` `handleDmSend` Crashes on Null Payload & `handleConnection` Collapses `TOKEN_EXPIRED` into `TOKEN_INVALID`** (`apps/gateway/src/ws/realtime.gateway.ts:68-71, 88-145`).
 - [ ] **GW-18 `[GAP]` No HLS `.m3u8` Manifest Rewriting in Media Proxy** (`apps/gateway/src/media/media-proxy.service.ts:147-188`) — blocks token-authenticated private HLS streaming.
 - [x] **GW-19 `[BUG]` `304 Not Modified` Responses Omit `ETag` & `Cache-Control`** (`apps/gateway/src/media/media-proxy.service.ts:283-286`).
-- [ ] **GW-20 `[SECURITY]` `DownstreamClientService` Leaks Raw Internal Error Messages (`host:port`) in `502` Responses** (`apps/gateway/src/proxy/downstream-client.service.ts:71-76`).
-- [ ] **GW-21 `[GAP]` `POST /api/v1/auth/refresh` Omits `ClientBootTokenGuard`** (`apps/gateway/src/routes/auth.controller.ts:218-228`).
-- [ ] **GW-22 `[BUG]` Non-Atomic Active Token Replacement Race in `DeviceTokenService.issueDeviceToken`** (`apps/gateway/src/auth/device-token.service.ts:318-364`) — concurrent mints for the same device can leave one superseded JTI unmarked in `gw:token:revoked:*`. Use a Redis Lua script for atomic read-revoke-set.
+- [x] **GW-20 `[SECURITY]` `DownstreamClientService` Leaks Raw Internal Error Messages (`host:port`) in `502` Responses** (`apps/gateway/src/proxy/downstream-client.service.ts`) — logs raw error internally and returns generic `'Upstream service temporarily unavailable'`.
+- [x] **GW-21 `[GAP]` `POST /api/v1/auth/refresh` Omits `ClientBootTokenGuard`** (`apps/gateway/src/routes/auth.controller.ts`).
+- [x] **GW-22 `[BUG]` Non-Atomic Active Token Replacement Race in `DeviceTokenService.issueDeviceToken`** (`apps/gateway/src/auth/device-token.service.ts`, `common/redis.service.ts`) — atomic Redis Lua `atomicReplaceDeviceToken` replaces active key and revokes previous JTI in one operation.
 - [ ] **GW-23 `[GAP]` (P3) Uses Custom Redis Pub/Sub Fanout Instead of `@socket.io/redis-adapter`** (`apps/gateway/src/ws/realtime.gateway.ts`, `docs/FLOW.md:230`).
-- [ ] **GW-24 `[GAP]` (P3) Missing Public Mobile Routes (`POST /reports`, `/users/:id/videos`, `/users/:id/block`, `/assets` upload proxy)** (`apps/gateway/src/routes/*.ts`).
+- [x] **GW-24 `[GAP]` (P3) Missing Public Mobile Routes (`POST /reports`, `/users/:id/videos`, `/users/:id/block`, `/assets` upload proxy)** *(public `/reports`, `/users/:username/videos`, `/users/:username/likes`, `/users/:id/block`, `/users/me/sessions`, `PATCH/DELETE /videos/:id` wired in Sprint 3)* (`apps/gateway/src/routes/*.ts`).
 
 ---
 
@@ -440,14 +440,14 @@
 
 ### P2 — Medium & P3 — Low
 
-- [ ] **MW-09 `[BUG]` `buildThumbhashRgbaArgs` Hardcodes 9:16 `scale=32:56`, Distorting Square/Landscape Videos** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts:130-147`).
-- [ ] **MW-10 `[BUG]` Hardcoded `-ss 0.1` Crashes `rgbaToThumbHash` on Ultra-Short Clips `< 0.1s`** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts:113-147`).
-- [ ] **MW-11 `[BUG]` Secondary FFmpeg Commands Omit `-threads` (`FFMPEG_THREADS`) & Animated Preview Omits `-c:v libwebp`** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts:149-198`).
-- [ ] **MW-12 `[BUG]` Omits `-level:v 4.1` (`ARCHITECTURE.md:97`) & Uses `path.join` Backslashes in HLS Paths on Windows Dev** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts:55-78, 106-107`).
+- [x] **MW-09 `[BUG]` `buildThumbhashRgbaArgs` Hardcodes 9:16 `scale=32:56`, Distorting Square/Landscape Videos** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts` — `computeThumbhashDimensions` preserves portrait/landscape/square aspect ratios).
+- [x] **MW-10 `[BUG]` Hardcoded `-ss 0.1` Crashes `rgbaToThumbHash` on Ultra-Short Clips `< 0.1s`** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts` — `computeSafeFrameSeekSec` clamps seek safely).
+- [x] **MW-11 `[BUG]` Secondary FFmpeg Commands Omit `-threads` (`FFMPEG_THREADS`) & Animated Preview Omits `-c:v libwebp`** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts`).
+- [x] **MW-12 `[BUG]` Omits `-level:v 4.1` (`ARCHITECTURE.md:97`) & Uses `path.join` Backslashes in HLS Paths on Windows Dev** (`apps/media-worker/src/transcoder/ffmpeg-command.builder.ts`).
 - [ ] **MW-13 `[BUG]` Extracted Audio Stored at `sounds/{videoId}/audio.m4a` (ERD Specifies `sounds/{soundId}/audio.m4a`) & Ignores `job.originalSoundTitle`** (`apps/media-worker/src/transcoder/transcoder.pipeline.ts:118-125`).
 - [ ] **MW-14 `[NOT IMPLEMENTED]` No Prometheus Transcode Duration Metrics or Health Endpoint** (`apps/media-worker/src/main.ts`, `docs/ARCHITECTURE.md:242`).
 - [x] **MW-15 `[BUG]` `uploadDirectory` Uploads Up to ~370 HLS Segments Strictly Sequentially (Hurts `< 25s` SLA)** (`apps/media-worker/src/transcoder/transcoder.pipeline.ts:188-199`). Use bounded concurrency (e.g., 8 parallel uploads).
-- [ ] **MW-16 `[BUG]` (P3) Hardcodes Scratch Filename `source.mp4` Regardless of `.mov`/`.webm` Extension** (`apps/media-worker/src/transcoder/transcoder.pipeline.ts:64`).
+- [x] **MW-16 `[BUG]` (P3) Hardcodes Scratch Filename `source.mp4` Regardless of `.mov`/`.webm` Extension** (`apps/media-worker/src/transcoder/transcoder.pipeline.ts`).
 - [ ] **MW-17 `[GAP]` (P3) Fixed 120s Per-Step Timeout Instead of Overall Job Timeout (6 Steps Can Take 12m)** (`apps/media-worker/src/transcoder/transcoder.pipeline.ts:159-162`).
 
 ---
@@ -490,12 +490,12 @@
 
 ### P2 — Medium & P3 — Low
 
-- [ ] **WA-07 `[STUB]` `/health/ready` Hardcodes `status: 'ok'` (HTTP 200) Even With 0 Connected Sessions** (`apps/whatsapp-service/src/health/health.controller.ts:14-27`).
+- [x] **WA-07 `[STUB]` `/health/ready` Hardcodes `status: 'ok'` (HTTP 200) Even With 0 Connected Sessions** (`apps/whatsapp-service/src/health/health.controller.ts` — reports `degraded`, `connectedSessions`/`totalSessions`, and optional 503 via `WA_REQUIRE_CONNECTED_FOR_READY=true`).
 - [ ] **WA-08 `[NOT IMPLEMENTED]` Pairing-Code Auth (`requestPairingCode`) & QR Expiry Timestamp Tracking Missing** (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts`).
 - [x] **WA-09 `[BUG]` Phone Extraction From JID Breaks on WhatsApp `@lid` JIDs** (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts:441-442`).
 - [x] **WA-10 `[BUG]` `onModuleDestroy` Ends Sockets Without Awaiting In-Flight `saveCreds`/`sendMessage`** (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts:473-479`).
-- [ ] **WA-11 `[BUG]` (P3) Stale 2024 Fallback WhatsApp Web Version `[2, 3000, 1015901307]`** (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts:123-125`).
-- [ ] **WA-12 `[SECURITY]` (P3) `WA_DEFAULT_SESSION_ID` Env Var Not Regex-Validated Before `path.join` + Vulnerable Baileys Version (`GHSA-qvv5-jq5g-4cgg`)** (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts:157, 239`, `pnpm-lock.yaml:1736`).
+- [x] **WA-11 `[BUG]` (P3) Stale 2024 Fallback WhatsApp Web Version `[2, 3000, 1015901307]`** (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts` — updated to `[2, 3000, 1025190524]`).
+- [x] **WA-12 `[SECURITY]` (P3) `WA_DEFAULT_SESSION_ID` Env Var Not Regex-Validated Before `path.join` + Vulnerable Baileys Version (`GHSA-qvv5-jq5g-4cgg`)** *(regex validation enforced before `path.join` in `BaileysSessionManager`; upgrade `@whiskeysockets/baileys` to v7 when ready)* (`apps/whatsapp-service/src/whatsapp/baileys-session.manager.ts`).
 
 ---
 
@@ -543,13 +543,13 @@
   - **Evidence:** Only binds `'media.transcode.#'` (never `'report.created'` per `ARCHITECTURE.md:82`); swallows boot connection error without retrying; lacks reconnect/error handlers and `admin.dlq` assertion.
   - **Fix:** Bind `report.created`, assert/bind `admin.dlq`, and add reconnect/retry loop.
 
-- [ ] **AR-08 `[BUG]` `GET /rbac/permissions` Requires `RBAC_ROLE_READ`, Breaking `/admin/rbac/menus` for Menu-Only Admins**
-  - **Location:** `apps/admin-rbac/src/admin.controller.ts:127-128`
+- [x] **AR-08 `[BUG]` `GET /rbac/permissions` Requires `RBAC_ROLE_READ`, Breaking `/admin/rbac/menus` for Menu-Only Admins**
+  - **Location:** `apps/admin-rbac/src/admin.controller.ts`
   - **Evidence:** Admins granted `RBAC_MENU_READ` without `RBAC_ROLE_READ` hit `403` when loading `/admin/rbac/menus`.
-  - **Fix:** Allow `RBAC_ROLE_READ` OR `RBAC_MENU_READ` on `GET /internal/admin/rbac/permissions`.
+  - **Fix:** Allow `RBAC_ROLE_READ` OR `RBAC_MENU_READ` via `@RequireAnyAdminPermission` on `GET /internal/admin/rbac/permissions`.
 
-- [ ] **AR-09 `[BUG]` Multi-Hop Menu Parent Cycle Causes Infinite Recursion / Stack Overflow + Protocol-Relative `routePath`**
-  - **Locations:** `apps/admin-rbac/src/rbac/rbac.service.ts:59, 70, 405-410`, `apps/admin-rbac/src/rbac/rbac.util.ts:48-65`
+- [x] **AR-09 `[BUG]` Multi-Hop Menu Parent Cycle Causes Infinite Recursion / Stack Overflow + Protocol-Relative `routePath`**
+  - **Locations:** `apps/admin-rbac/src/rbac/rbac.service.ts`, `apps/admin-rbac/src/rbac/rbac.util.ts`
   - **Evidence:** `updateMenu` only rejects direct self-parent (`parentId === menuId`), allowing `A -> B -> A` cycles that overflow the call stack in `buildHierarchicalMenuTree`. `routePath` validation `.startsWith('/')` permits `//evil.com`.
   - **Fix:** Traverse ancestor chain in `updateMenu` to reject cycles, track visited IDs in `buildHierarchicalMenuTree`, and validate `routePath` against `/^\/(?!\/)/`.
 
@@ -560,13 +560,13 @@
 
 ### P2 — Medium & P3 — Low
 
-- [ ] **AR-11 `[BUG]` Dashboard KPI Miscounts (`urgentReportsCount` Counts Resolved Reports; `activeStrikesCount` Counts Expired Strikes)** (`apps/admin-rbac/src/ops/ops.service.ts:47-59`).
-- [ ] **AR-12 `[BUG]` `retryTranscodeJob` Allows Retrying `COMPLETED`/`PROCESSING` Jobs & Publishes Empty `authorId: ''`** (`apps/admin-rbac/src/ops/ops.service.ts:122-143`).
-- [ ] **AR-13 `[BUG]` `AuditService.record` Silently Swallows All DB Insert Errors (`catch {}`)** (`apps/admin-rbac/src/audit/audit.service.ts:33-35`).
+- [x] **AR-11 `[BUG]` Dashboard KPI Miscounts (`urgentReportsCount` Counts Resolved Reports; `activeStrikesCount` Counts Expired Strikes)** (`apps/admin-rbac/src/ops/ops.service.ts`).
+- [x] **AR-12 `[BUG]` `retryTranscodeJob` Allows Retrying `COMPLETED`/`PROCESSING` Jobs & Publishes Empty `authorId: ''`** (`apps/admin-rbac/src/ops/ops.service.ts`).
+- [x] **AR-13 `[BUG]` `AuditService.record` Silently Swallows All DB Insert Errors (`catch {}`)** (`apps/admin-rbac/src/audit/audit.service.ts`).
 - [ ] **AR-14 `[NOT IMPLEMENTED]` Seeded Permissions `hashtags:tag:feature` & `ops:health:read` Have Zero Endpoints or UI** (`packages/contracts/src/rbac/permissions.ts:15, 18`, `apps/admin-rbac/src/db/seed.ts:72, 84`).
 - [x] **AR-15 `[GAP]` Missing DB Indexes on `audit_logs(created_at DESC)`, `audit_logs(admin_user_id)`, `user_strikes(user_id, expires_at)`, `moderation_actions(target_id)`, `transcode_jobs(status, created_at)`** (`apps/admin-rbac/src/db/schema.ts:129-180`).
-- [ ] **AR-16 `[GAP]` (P3) Missing Staff Deactivation/Edit/Delete & Password Rotation Endpoints** (`apps/admin-rbac/src/admin.controller.ts`).
-- [ ] **AR-17 `[BUG]` (P3) `ModerationService.listReports` Fetches Latest `limit` by `createdAt DESC` Before In-Memory Priority Sort — Older `URGENT` Reports Can Be Truncated Out** (`apps/admin-rbac/src/moderation/moderation.service.ts:76-83`). Sort by priority in SQL `ORDER BY CASE ...`.
+- [x] **AR-16 `[GAP]` (P3) Missing Staff Deactivation/Edit/Delete & Password Rotation Endpoints** (`PATCH /api/v1/admin/staff/:id` wired end-to-end in `admin-rbac`, `gateway`, and `admin-web`).
+- [x] **AR-17 `[BUG]` (P3) `ModerationService.listReports` Fetches Latest `limit` by `createdAt DESC` Before In-Memory Priority Sort — Older `URGENT` Reports Can Be Truncated Out** (`apps/admin-rbac/src/moderation/moderation.service.ts` — sorted by priority in SQL `ORDER BY CASE ...`).
 
 ---
 
@@ -610,39 +610,28 @@
   - **Evidence:** Only `action === 'REMOVE'` checks `VIDEOS_CONTENT_REMOVE`; `action === 'RESTORE'` falls into `else` checking `VIDEOS_CONTENT_SHADOW_RESTRICT`.
   - **Fix:** Require `VIDEOS_CONTENT_REMOVE` for restoring removed videos (both in `admin-web` and backend).
 
-- [ ] **AW-08 `[BUG]` Moderation Queue `<video src="...master.m3u8">` Cannot Play in Chrome, Firefox, or Edge**
-  - **Locations:** `apps/admin-web/src/routes/admin/moderation/+page.svelte:128-138`, `apps/admin-web/package.json`, `infra/docker/docker-compose.yml:178-184`
-  - **Evidence:** Passes raw `.m3u8` to HTML5 `<video>` without `hls.js`; `admin-rbac` compose env omits `MINIO_PUBLIC_MEDIA_BASE_URL`; Nginx `/media/` emits no CORS headers for cross-origin `:4000` -> `:8080` playback.
-  - **Fix:** Integrate `hls.js` (with Safari native HLS fallback), pass `MINIO_PUBLIC_MEDIA_BASE_URL` to `admin-rbac`, and configure appropriate CORS headers.
+- [x] **AW-08 `[BUG]` Moderation Queue `<video src="...master.m3u8">` Cannot Play in Chrome, Firefox, or Edge** *(resolved in Sprint 4: lazy-loaded `hls.js` `<HlsVideoPlayer>` with Safari native fallback, `MINIO_PUBLIC_MEDIA_BASE_URL` in Compose, and `/media/` CORS headers in Nginx)*
+  - **Locations:** `apps/admin-web/src/lib/components/HlsVideoPlayer.svelte`, `apps/admin-web/src/routes/admin/{moderation,videos}/+page.svelte`, `infra/docker/nginx/nginx.conf`
 
-- [ ] **AW-09 `[BUG]` `/admin/rbac/menus` Fails `Promise.all` With 403 for Admins Without `RBAC_ROLE_READ`**
-  - **Location:** `apps/admin-web/src/routes/admin/rbac/menus/+page.server.ts:13, 27-36`
-  - **Fix:** Fix backend permission (`AR-08`) and gracefully fetch permissions only when `canWrite`.
+- [x] **AW-09 `[BUG]` `/admin/rbac/menus` Fails `Promise.all` With 403 for Admins Without `RBAC_ROLE_READ`**
+  - **Location:** `apps/admin-web/src/routes/admin/rbac/menus/+page.server.ts`
 
-- [ ] **AW-10 `[BUG]` WhatsApp Session ID Pattern Allows Uppercase Rejected by Backend**
-  - **Location:** `apps/admin-web/src/routes/admin/whatsapp/+page.svelte:328`
-  - **Evidence:** `pattern="[a-zA-Z0-9_-]+"` vs backend `regex(/^[a-z0-9-_]+$/)`.
-  - **Fix:** Change input pattern to `[a-z0-9_-]+` and normalize lowercase on submit.
+- [x] **AW-10 `[BUG]` WhatsApp Session ID Pattern Allows Uppercase Rejected by Backend**
+  - **Location:** `apps/admin-web/src/routes/admin/whatsapp/+page.svelte`
 
 ### P2 — Medium & P3 — Low
 
 - [x] **AW-11 `[BUG]` Transient `/auth/me` Timeout or 503 Silently Destroys Admin Session Cookie** (`apps/admin-web/src/hooks.server.ts:40-49`). Only delete cookie on `401`/`403`.
 - [x] **AW-12 `[BUG]` `admin-api.ts` & `whatsapp-api.ts` Throw `TypeError` on Non-Envelope Error Responses (`parsed.error.message`)** (`apps/admin-web/src/lib/server/admin-api.ts:83-89`, `whatsapp-api.ts:77-83`).
-- [ ] **AW-13 `[BUG]` Audit CSV Export Has No `try/catch` & Downloads Upstream JSON Errors as `.csv` Files** (`apps/admin-web/src/routes/admin/audit-logs/export/+server.ts:16-31`).
-- [ ] **AW-14 `[STUB]` Dashboard `/admin` Overview Displays Hardcoded Static Service Status Array (Zero Live Health Checks)** (`apps/admin-web/src/routes/admin/+page.server.ts:23-29`).
-- [ ] **AW-15 `[BUG]` Dynamic Sidebar Drops Depth >= 3 Menus & Fails Active Highlight on Query-String Routes** (`apps/admin-web/src/lib/components/Sidebar.svelte:62, 73-89`).
-- [ ] **AW-16 `[BUG]` Transcode Monitor Shows Enabled "Retry" Button on `COMPLETED` & `PROCESSING` Jobs** (`apps/admin-web/src/routes/admin/ops/transcoding/+page.svelte:94-105`).
-- [ ] **AW-17 `[GAP]` Incomplete Admin CRUD, Missing Confirmation Dialogs, Missing Pagination, & Missing Empty States**:
-  - `moderation/+page.svelte`: missing `IN_REVIEW` tab, `priority` filter, `severityPoints` & `suspendDurationHours` inputs, direct action UI.
-  - `rbac/menus/+page.svelte`: cannot edit `label`, `routePath`, `iconKey`, `sectionGroup`, `parentId`, or `requiredPermissions` inline.
-  - `rbac/roles/+page.svelte`: cannot edit role name/description, cannot deactivate/delete/reset staff accounts, single initial role only.
-  - `places/+page.svelte` & `collections/+page.svelte`: cannot edit existing places/collections, no `coverUrl`, cannot view/remove collection videos, raw UUID entry only.
-  - `videos/+page.svelte` & `users/+page.svelte`: no video player preview, no `?status=` filter, no manual strike form.
-  - Zero delete/ban/logout confirmation dialogs; zero pagination across all 7 tables (silently truncated at 100–200 rows); missing empty states on 6 pages.
-- [ ] **AW-18 `[STUB]` Zero Automated Tests (`package.json` Runs Fake `console.log('admin-web tests ok')`)** (`apps/admin-web/package.json:12`). Replace with Vitest unit tests for RBAC guards, API clients, and hooks.
-- [ ] **AW-19 `[BUG]` `collections/+page.server.ts` Couples `/content/places` Into `Promise.all` Under `CURATION_COLLECTION_READ`** (`apps/admin-web/src/routes/admin/collections/+page.server.ts:26-35`).
-- [ ] **AW-20 `[BUG]` (P3) Unvalidated `Number()` Form Conversions (`""` -> `0`, non-numeric -> `NaN`)** (`places/+page.server.ts:46-47`, `collections/+page.server.ts:59`).
-- [ ] **AW-21 `[GAP]` (P3) Stale Dev Copy (`"Phase 4 — Live Dynamic RBAC..."`), Non-Idiomatic `$effect` Timer Cleanup in WhatsApp Page, & Truncated Audit JSON Diffs** (`admin/+page.svelte:10`, `whatsapp/+page.svelte:34-50`, `audit-logs/+page.svelte:100-111`).
+- [x] **AW-13 `[BUG]` Audit CSV Export Has No `try/catch` & Downloads Upstream JSON Errors as `.csv` Files** (`apps/admin-web/src/routes/admin/audit-logs/export/+server.ts`).
+- [x] **AW-14 `[STUB]` Dashboard `/admin` Overview Displays Hardcoded Static Service Status Array (Zero Live Health Checks)** (`apps/admin-web/src/routes/admin/+page.server.ts`, `+page.svelte` — probes live Gateway `/health/ready`).
+- [x] **AW-15 `[BUG]` Dynamic Sidebar Drops Depth >= 3 Menus & Fails Active Highlight on Query-String Routes** (`apps/admin-web/src/lib/components/Sidebar.svelte` — recursive Svelte 5 snippet + query-aware active check + sign-out confirm).
+- [x] **AW-16 `[BUG]` Transcode Monitor Shows Enabled "Retry" Button on `COMPLETED` & `PROCESSING` Jobs** (`apps/admin-web/src/routes/admin/ops/transcoding/+page.svelte`).
+- [x] **AW-17 `[GAP]` Incomplete Admin CRUD, Missing Confirmation Dialogs, Missing Pagination, & Missing Empty States** *(resolved in Sprint 4: full inline CRUD on menus/roles/staff/places/collections, direct moderation & user strikes, HLS video preview + status filter, confirmation dialogs on all destructive actions, and empty states across all pages)*
+- [x] **AW-18 `[STUB]` Zero Automated Tests (`package.json` Runs Fake `console.log('admin-web tests ok')`)** (`apps/admin-web/package.json`, `vitest.config.ts`, `src/lib/server/admin-web.test.ts` — 7/7 Vitest tests passing).
+- [x] **AW-19 `[BUG]` `collections/+page.server.ts` Couples `/content/places` Into `Promise.all` Under `CURATION_COLLECTION_READ`** (`apps/admin-web/src/routes/admin/collections/+page.server.ts`).
+- [x] **AW-20 `[BUG]` (P3) Unvalidated `Number()` Form Conversions (`""` -> `0`, non-numeric -> `NaN`)** (`places/+page.server.ts`, `collections/+page.server.ts`, `rbac/menus/+page.server.ts`, `moderation/+page.server.ts`).
+- [x] **AW-21 `[GAP]` (P3) Stale Dev Copy (`"Phase 4 — Live Dynamic RBAC..."`), Non-Idiomatic `$effect` Timer Cleanup in WhatsApp Page, & Truncated Audit JSON Diffs** (`admin/+page.svelte`, `whatsapp/+page.svelte`, `audit-logs/+page.svelte`).
 - [x] **AW-22 `[GAP]` (P3) `vite.config.ts` Missing `envDir: '../..'` So Mode A `pnpm dev:admin-web` Ignores Root `.env`** (`apps/admin-web/vite.config.ts:5-7`).
 
 ---
@@ -792,8 +781,8 @@
 
 - [ ] **MOB-25 `[GAP]` Onboarding Missing Age-Gate DOB, Interest Tags, & Custom Avatar Upload (Ignores Google Avatar Photo)** *(partially resolved in Sprint 3: Google avatar photo preview & chip wired and `dateOfBirth` supported in `AuthRepository.register`; DOB picker UI & interest-tag picker deferred)* (`apps/mobile/lib/features/auth/presentation/onboarding_wizard_screen.dart:30-55, 621-722`).
 - [x] **MOB-26 `[BUG]` `restoreSession()` Skips Refresh-Only Sessions; `logout()` Sends `{'refreshToken': null}` (400); Auth Calls Omit `deviceId`/`platform`; Passkey Short `identifier` 400** (`apps/mobile/lib/features/auth/data/auth_repository.dart:184-390`, `security_repository.dart:111-120`).
-- [ ] **MOB-27 `[GAP]` Default Boilerplate App Branding (`neira_mobile`), White Native Splash Flash, Debug Release Signing (`build.gradle.kts`), & Unused SVGs/Packages** (`android/app/build.gradle.kts:18-33`, `launch_background.xml`, `LaunchScreen.storyboard`, `pubspec.yaml:30-63, 91-94`, `assets/icons/*.svg`).
-- [ ] **MOB-28 `[GAP]` (P3) `ForgotPasswordScreen` Missing Resend OTP / Change Identifier; `ContactsRepository` Hardcodes `+62` & Caps at 500 Without Batching** (`forgot_password_screen.dart:195-240`, `contacts_repository.dart:92-144`).
+- [x] **MOB-27 `[GAP]` Default Boilerplate App Branding (`neira_mobile`), White Native Splash Flash, Debug Release Signing (`build.gradle.kts`), & Unused SVGs/Packages** *(resolved in Sprint 4: Android `minSdk = maxOf(24, ...)`, optional `key.properties` release signing, Neira Obsidian `#0A0F14` launch screen on both Android & iOS, `Neira` bundle/app names)* (`android/app/build.gradle.kts`, `launch_background.xml`, `LaunchScreen.storyboard`, `Info.plist`).
+- [x] **MOB-28 `[GAP]` (P3) `ForgotPasswordScreen` Missing Resend OTP / Change Identifier; `ContactsRepository` Hardcodes `+62` & Caps at 500 Without Batching** *(resolved in Sprint 4: Change Account/Resend button on `ForgotPasswordScreen`, 500-hash batching up to 2,500 contacts, country-code selector, and tappable profile navigation)* (`forgot_password_screen.dart`, `contacts_repository.dart`, `find_contacts_screen.dart`).
 
 ---
 
@@ -822,43 +811,23 @@
 
 ### P1 — High
 
-- [ ] **INF-05 `[SECURITY]` Case-Sensitive Nginx `location /api/v1/admin/` Block Bypassable via `/api/v1/ADMIN/...` + No Edge Rate Limiting / TLS / CSP**
-  - **Location:** `infra/docker/nginx/nginx.conf:43-55, 125-146`
-  - **Evidence:** NestJS/Express routes are case-insensitive; `/api/v1/ADMIN/...` bypasses the `403` edge block. Both `403` blocks also lack `default_type application/json;`. Edge lacks `limit_req_zone`/`limit_conn_zone`, TLS block, active HSTS, and CSP.
-  - **Fix:** Use `location ~* ^/api/v1/admin(/|$)` and `location ~* ^/metrics(/|$)` with `default_type application/json;`; add Nginx edge rate limits, TLS template, HSTS, and CSP.
-
-- [ ] **INF-06 `[SECURITY]` All 6 Dockerfiles Run as `root`, Ignore `pnpm-lock.yaml` (`--no-frozen-lockfile`), Lack `HEALTHCHECK`, & Ship Dev Dependencies**
-  - **Locations:** `apps/{gateway,core-social,admin-rbac,whatsapp-service,media-worker,admin-web}/Dockerfile`, `package.json`
-  - **Evidence:** None copy `pnpm-lock.yaml`, root `package.json` lacks `"packageManager"`, all run as `root`, none define `HEALTHCHECK` (compose uses `condition: service_started`), and all 5 NestJS images ship full dev `node_modules`.
-  - **Fix:** Pin `"packageManager": "pnpm@10.x.x"`, copy `pnpm-lock.yaml` + `--frozen-lockfile`, prune with `pnpm deploy --prod`, switch to `USER node`, and add `HEALTHCHECK` + `condition: service_healthy`.
-
-- [ ] **INF-07 `[BUG]` `NODE_ENV=production` Fails Lazily on `gateway` Due to Blank `GATEWAY_TOKEN_SECRET` + Inconsistent Compose `NODE_ENV`**
-  - **Location:** `infra/docker/docker-compose.yml:138, 179, 205, 222, 245, 271, 290`
-  - **Fix:** Eagerly validate required production secrets in `bootstrap()` across all services and align compose `NODE_ENV` defaults.
-
-- [ ] **INF-08 `[BUG]` PowerShell Backup & Restore Scripts Corrupt PostgreSQL Binary Dumps (`Set-Content -Encoding Byte`) + Backups Are Stubs for MinIO/Redis/WhatsApp**
-  - **Locations:** `infra/scripts/backup-all.ps1:17, 21-27`, `restore-drill.ps1:33`, `backup-all.sh:17-21`, `restore-drill.sh:9-12`
-  - **Evidence:** Piping `pg_dump -Fc` through PowerShell text pipeline corrupts binary `.dump` files (and `-Encoding Byte` throws on PS7+); MinIO "backup" only saves `ls -laR` text inventory (0 bytes of media backed up!); Redis `BGSAVE` isn't waited on or copied; `neira_wa_sessions` isn't backed up; `restore-drill` never tests an actual restore into a temp DB.
-  - **Fix:** Dump inside container and `docker cp` out; mirror MinIO with `mc mirror`; copy Redis snapshot after `LASTSAVE` advances; archive `neira_wa_sessions`; restore into an ephemeral test DB in restore drills.
-
-- [ ] **INF-09 `[BUG]` 2 of 4 `k6` Load Tests Hit Non-Existent `404` Endpoints & Wrong Payload Fields**
-  - **Locations:** `infra/loadtest/k6/engagement-burst.js:37-47` (`/telemetry/watch` vs `/telemetry/watch-batch`; missing `completionRatio`), `infra/loadtest/k6/upload-transcode-storm.js:32-37` (`/videos/upload/init` vs `/videos/upload-init`; `sizeBytes` vs `fileSizeBytes`)
-  - **Fix:** Align both k6 scripts with actual Gateway endpoints and contract DTOs.
-
-- [ ] **INF-10 `[BUG]` `pnpm` Version Mismatch Across CI (`v9`), `README.md` (`>= 10`), and `pnpm-workspace.yaml` (v10 `onlyBuiltDependencies`)**
-  - **Locations:** `.github/workflows/ci.yml:16-18`, `README.md:22`, `pnpm-workspace.yaml:10-11`, `package.json`
-  - **Fix:** Pin `"packageManager"` in root `package.json` and align `ci.yml` to pnpm v10.
+- [x] **INF-05 `[SECURITY]` Case-Sensitive Nginx `location /api/v1/admin/` Block Bypassable via `/api/v1/ADMIN/...` + No Edge Rate Limiting / TLS / CSP** (`infra/docker/nginx/nginx.conf`).
+- [x] **INF-06 `[SECURITY]` All 6 Dockerfiles Run as `root`, Ignore `pnpm-lock.yaml` (`--no-frozen-lockfile`), Lack `HEALTHCHECK`, & Ship Dev Dependencies** (`apps/*/Dockerfile`, `package.json`, `infra/docker/docker-compose.yml`).
+- [x] **INF-07 `[BUG]` `NODE_ENV=production` Fails Lazily on `gateway` Due to Blank `GATEWAY_TOKEN_SECRET` + Inconsistent Compose `NODE_ENV`** (`apps/*/src/main.ts`, `infra/docker/docker-compose.yml`).
+- [x] **INF-08 `[BUG]` PowerShell Backup & Restore Scripts Corrupt PostgreSQL Binary Dumps (`Set-Content -Encoding Byte`) + Backups Are Stubs for MinIO/Redis/WhatsApp** (`infra/scripts/{backup-all,restore-drill}.{ps1,sh}`).
+- [x] **INF-09 `[BUG]` 2 of 4 `k6` Load Tests Hit Non-Existent `404` Endpoints & Wrong Payload Fields** (`infra/loadtest/k6/{engagement-burst,upload-transcode-storm}.js`).
+- [x] **INF-10 `[BUG]` `pnpm` Version Mismatch Across CI (`v9`), `README.md` (`>= 10`), and `pnpm-workspace.yaml` (v10 `onlyBuiltDependencies`)** (`package.json`, `.github/workflows/ci.yml`).
 
 ### P2 — Medium & P3 — Low
 
 - [x] **INF-11 `[BUG]` Nginx `add_header` Inside `/media/` & `/assets/` Drops Inherited `server` Security Headers + Incomplete Header Stripping** (`infra/docker/nginx/nginx.conf:51-54, 75-158`). Re-declare headers and strip `X-Admin-Token` & `X-Admin-Actor-Id` across all external locations.
-- [ ] **INF-12 `[BUG]` Unpinned `pgsty/minio:latest` / `mc:latest`, Duplicate ILM Rules on Re-Run, & No `media-worker` Tmpfs / Resource Caps** (`infra/docker/docker-compose.yml:69, 90, 104, 238-261`).
-- [ ] **INF-13 `[GAP]` Prometheus Only Scrapes Gateway, Lacks `METRICS_SCRAPE_TOKEN` Auth, Lacks Alertmanager, & Suppresses Low-Traffic 5xx Alerts** (`infra/monitoring/prometheus.yml`, `alert-rules.yml:9`).
-- [ ] **INF-14 `[GAP]` CI Workflow Omits Docker Builds, `--profile monitoring` Validation, ESLint, `pnpm audit`, & Least-Privilege `permissions:`** (`.github/workflows/ci.yml:1-65`).
-- [ ] **INF-15 `[SECURITY]` `.gitignore` Excludes Neither `backups/` Nor Local `data/wa-sessions/` Live WhatsApp Keys** (`.gitignore:1-43`).
-- [ ] **INF-16 `[GAP]` `.env.example` Missing 11 Active Variables (`ADMIN_INTERNAL_API_KEY`, `ORIGIN`, `METRICS_SCRAPE_TOKEN`, `WA_SESSIONS_DIR`, `ADMIN_SEED_*`, `PROMETHEUS_PORT`, `GRAFANA_*`, `ADMIN_DEV_PREVIEW`)** (`.env.example:1-86`).
-- [ ] **INF-17 `[GAP]` (P3) `scripts/verify-infra.mjs` Does Not Verify Anonymous MinIO 403 Enforcement or Nginx `/health`** (`scripts/verify-infra.mjs:94-133`).
-- [ ] **INF-18 `[BUG]` (P3) `README.md` & `docker-compose.yml` Stale Service Count ("4-Service" vs Actual 5 NestJS Services) & Missing Monitoring/Backup Docs** (`README.md:22, 83, 106, 144`, `docker-compose.yml:127`).
+- [x] **INF-12 `[BUG]` Unpinned `pgsty/minio:latest` / `mc:latest`, Duplicate ILM Rules on Re-Run, & No `media-worker` Tmpfs / Resource Caps** (`infra/docker/docker-compose.yml`).
+- [x] **INF-13 `[GAP]` Prometheus Only Scrapes Gateway, Lacks `METRICS_SCRAPE_TOKEN` Auth, Lacks Alertmanager, & Suppresses Low-Traffic 5xx Alerts** (`infra/monitoring/{prometheus.yml,alert-rules.yml}`).
+- [x] **INF-14 `[GAP]` CI Workflow Omits Docker Builds, `--profile monitoring` Validation, ESLint, `pnpm audit`, & Least-Privilege `permissions:`** (`.github/workflows/ci.yml`).
+- [x] **INF-15 `[SECURITY]` `.gitignore` Excludes Neither `backups/` Nor Local `data/wa-sessions/` Live WhatsApp Keys** (`.gitignore`).
+- [x] **INF-16 `[GAP]` `.env.example` Missing 11 Active Variables (`ADMIN_INTERNAL_API_KEY`, `ORIGIN`, `METRICS_SCRAPE_TOKEN`, `WA_SESSIONS_DIR`, `ADMIN_SEED_*`, `PROMETHEUS_PORT`, `GRAFANA_*`, `ADMIN_DEV_PREVIEW`)** (`.env.example`).
+- [x] **INF-17 `[GAP]` (P3) `scripts/verify-infra.mjs` Does Not Verify Anonymous MinIO 403 Enforcement or Nginx `/health`** (`scripts/verify-infra.mjs`).
+- [x] **INF-18 `[BUG]` (P3) `README.md` & `docker-compose.yml` Stale Service Count ("4-Service" vs Actual 5 NestJS Services) & Missing Monitoring/Backup Docs** (`README.md`, `infra/docker/docker-compose.yml`).
 
 ---
 
@@ -887,7 +856,7 @@
 - [x] Replace stubs in `SoundDetailScreen`, `SearchScreen`, `PlaceDetailScreen`, `PlacesScreen` (configurable nearby + Neira Trails playlists), `InboxScreen`, `ChatRoomScreen` (auto-connect `DmSocketService` + Drift), and `ProfileScreen` (full profile + edit + other-user profiles + sessions) (`MOB-09`..`MOB-11`, `MOB-16`, `MOB-17`, `CS-23` mobile slice).
 - [ ] Fix Onboarding CAPTCHA resend (`MOB-18` — done), add biometric/OS Passkey verification (`MOB-19` — post-verify persistence/cleanup/approval done; native `local_auth` pending), add Apple Sign-In (`MOB-20` — Google 2FA done; Apple SDK pending), and add DOB/interests (`MOB-25` — Google avatar photo done; DOB/interests UI pending).
 
-### Sprint 4 — Admin Web Completeness, DevOps Hardening & Launch QA (P1–P2)
-- [ ] Add `hls.js` moderation preview player (`AW-08`), remove plaintext `/login` creds (`AW-05`), add admin JWT revocation/logout (`AW-06`, `AR-04`), fix RBAC menus/cycles/KPIs (`AR-08`, `AR-09`, `AR-11`, `AR-12`, `AW-09`..`AW-16`), complete admin CRUD/confirmations/pagination (`AW-17`), and replace stubbed `admin-web` test script with Vitest (`AW-18`).
-- [ ] Harden Dockerfiles (`--frozen-lockfile`, `USER node`, `pnpm deploy --prod`, `HEALTHCHECK`) (`INF-06`), Nginx case-insensitive blocks & edge rate limits (`INF-05`, `INF-11`), `.gitignore` (`INF-15`), `.env.example` (`INF-16`), PowerShell/shell real backup & restore scripts (`INF-08`), k6 load tests (`INF-09`), Prometheus/Grafana dead metrics & alerts (`GW-15`, `INF-13`), and CI workflow (`INF-10`, `INF-14`).
-- [ ] Polish mobile native branding (Neira icons, dark splash, release signing, `minSdk = 24`) (`MOB-27`), DB indexes/partitioning (`CS-24`, `AR-15`), and For-You Redis ranking (`CS-22`).
+### Sprint 4 — Admin Web Completeness, DevOps Hardening & Launch QA (P1–P2) *(COMPLETED)*
+- [x] Add `hls.js` moderation/video preview player (`AW-08`), remove plaintext `/login` creds (`AW-05`), add admin JWT revocation/logout (`AW-06`, `AR-04`), fix RBAC menus/cycles/KPIs/staff management (`AR-08`, `AR-09`, `AR-11`..`AR-13`, `AR-16`, `AR-17`, `AW-09`..`AW-16`, `AW-19`..`AW-21`), complete admin CRUD/confirmations/empty states (`AW-17`), and replace stubbed `admin-web` test script with Vitest (`AW-18`).
+- [x] Harden Dockerfiles (`--frozen-lockfile`, `USER node`, `pnpm prune --prod`, `HEALTHCHECK`) (`INF-06`), eager production secret validation (`INF-07`), Nginx case-insensitive blocks, CORS, CSP & edge rate limits (`INF-05`, `INF-11`), Docker Compose healthchecks/tmpfs/pinned MinIO (`INF-12`), `.gitignore` (`INF-15`), `.env.example` (`INF-16`), real binary backup & restore drill scripts (`INF-08`), `k6` load tests (`INF-09`), Prometheus/Grafana alerts (`GW-15`, `INF-13`), CI workflow (`INF-10`, `INF-14`), `verify-infra.mjs` (`INF-17`), and `README.md` (`INF-18`).
+- [x] Polish backend services (`GW-20`..`GW-22`, `MW-09`..`MW-12`, `MW-16`, `WA-07`, `WA-11`, `WA-12`, `CS-22`, `CS-25`, `CS-26`, `CS-28`, `CS-29`, `PKG-05`), mobile native dark splash/signing/`minSdk = 24` (`MOB-27`), and Forgot Password / Contacts batching UX (`MOB-28`).

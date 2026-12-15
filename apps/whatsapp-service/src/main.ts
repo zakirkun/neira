@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import {
   correlationIdMiddleware,
+  createHttpLoggingMiddleware,
+  createNestLoggerAdapter,
   createServiceLogger,
   GlobalExceptionFilter,
   loadRootEnv,
@@ -18,8 +20,11 @@ async function bootstrap() {
 
   const logger = createServiceLogger('whatsapp-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  app.useLogger(createNestLoggerAdapter(logger));
+  app.flushLogs();
 
   app.use(correlationIdMiddleware);
+  app.use(createHttpLoggingMiddleware(logger));
   app.useGlobalFilters(new GlobalExceptionFilter(logger));
   app.enableShutdownHooks();
 
@@ -29,6 +34,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start whatsapp-service', err);
+  createServiceLogger('whatsapp-service').fatal({ err }, 'Failed to start whatsapp-service');
   process.exit(1);
 });

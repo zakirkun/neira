@@ -14,8 +14,9 @@ build/
 .svelte-kit/
 *.tsbuildinfo
 
-# Logs
-logs/
+# Logs (centralized in logs/*.log; keep folder tracked via .gitkeep)
+logs/*
+!logs/.gitkeep
 *.log
 npm-debug.log*
 pnpm-debug.log*

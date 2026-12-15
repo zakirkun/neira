@@ -6,7 +6,7 @@ PG_USER="${POSTGRES_USER:-neira}"
 REDIS_PASSWORD="${REDIS_PASSWORD:-}"
 MINIO_ACCESS_KEY="${MINIO_ACCESS_KEY:-neira_minio_access}"
 MINIO_SECRET_KEY="${MINIO_SECRET_KEY:-neira_minio_secret_key}"
-MC_IMAGE="${MC_IMAGE:-pgsty/mc:RELEASE.2025-04-16T18-13-26Z}"
+MC_IMAGE="${MC_IMAGE:-pgsty/mc:RELEASE.2026-12-07T07-00-00Z}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 OUT_DIR="$(mkdir -p "${BACKUP_ROOT}/neira_${STAMP}" && cd "${BACKUP_ROOT}/neira_${STAMP}" && pwd)"
 

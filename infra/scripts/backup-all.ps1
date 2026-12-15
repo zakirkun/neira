@@ -4,7 +4,7 @@ param(
   [string]$RedisPassword = $env:REDIS_PASSWORD,
   [string]$MinioAccessKey = $(if ($env:MINIO_ACCESS_KEY) { $env:MINIO_ACCESS_KEY } else { "neira_minio_access" }),
   [string]$MinioSecretKey = $(if ($env:MINIO_SECRET_KEY) { $env:MINIO_SECRET_KEY } else { "neira_minio_secret_key" }),
-  [string]$McImage = $(if ($env:MC_IMAGE) { $env:MC_IMAGE } else { "pgsty/mc:RELEASE.2025-04-16T18-13-26Z" })
+  [string]$McImage = $(if ($env:MC_IMAGE) { $env:MC_IMAGE } else { "pgsty/mc:RELEASE.2026-12-07T07-00-00Z" })
 )
 
 $ErrorActionPreference = "Stop"

@@ -8,7 +8,7 @@
     "messagesSentCount": 0,
     "lastError": null,
     "lastConnectedAt": null,
-    "updatedAt": "2026-12-14T21:19:38.602Z"
+    "updatedAt": "2026-12-15T05:42:16.250Z"
   },
   {
     "id": "neira-wa-test",
@@ -18,7 +18,7 @@
     "jid": null,
     "messagesSentCount": 1,
     "lastError": null,
-    "lastConnectedAt": "2026-12-14T21:19:38.834Z",
-    "updatedAt": "2026-12-14T21:19:38.879Z"
+    "lastConnectedAt": "2026-12-15T05:42:16.400Z",
+    "updatedAt": "2026-12-15T05:42:16.434Z"
   }
 ]

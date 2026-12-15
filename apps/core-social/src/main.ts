@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import {
   correlationIdMiddleware,
+  createHttpLoggingMiddleware,
+  createNestLoggerAdapter,
   createServiceLogger,
   GlobalExceptionFilter,
   loadRootEnv,
@@ -29,8 +31,11 @@ async function bootstrap() {
 
   const logger = createServiceLogger('core-social-service');
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  app.useLogger(createNestLoggerAdapter(logger));
+  app.flushLogs();
 
   app.use(correlationIdMiddleware);
+  app.use(createHttpLoggingMiddleware(logger));
   app.useGlobalFilters(new GlobalExceptionFilter(logger));
   app.enableShutdownHooks();
 
@@ -40,6 +45,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start core-social-service', err);
+  createServiceLogger('core-social-service').fatal({ err }, 'Failed to start core-social-service');
   process.exit(1);
 });

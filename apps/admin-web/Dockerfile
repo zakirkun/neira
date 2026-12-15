@@ -22,6 +22,7 @@ ENV PORT=4000
 COPY --from=builder --chown=node:node /app/apps/admin-web/build ./build
 COPY --from=builder --chown=node:node /app/apps/admin-web/package.json ./package.json
 
+RUN mkdir -p /app/logs && chown -R node:node /app/logs
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \

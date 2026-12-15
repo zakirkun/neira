@@ -66,10 +66,10 @@ services:
       - neira_rmq_data:/var/lib/rabbitmq
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-neira.conf:ro
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
       timeout: 5s
-      retries: 12
+      retries: 15
     networks:
       - neira-net
 
@@ -86,7 +86,7 @@ services:
       - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
     entrypoint: >
       /bin/sh -c '
-      curl -sf --retry 15 --retry-delay 2 --retry-all-errors
+      curl -sf --retry 30 --retry-delay 2 --retry-all-errors
       -u "$$RABBITMQ_USER:$$RABBITMQ_PASSWORD"
       -H "Content-Type: application/json"
       --data-binary @/etc/rabbitmq/definitions.json
@@ -97,8 +97,8 @@ services:
       - neira-net
 
   minio:
-    # Community-maintained MinIO mirror (pin explicit release tag; override via MINIO_IMAGE in .env)
-    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2025-04-22T22-12-26Z}
+    # Community-maintained AGPLv3 MinIO fork (Silo, renamed from pgsty/minio; override via MINIO_IMAGE in .env)
+    image: ${MINIO_IMAGE:-pgsty/silo:RELEASE.2026-12-07T07-00-00Z}
     container_name: neira-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -119,23 +119,31 @@ services:
       - neira-net
 
   minio-init:
-    image: ${MC_IMAGE:-pgsty/mc:RELEASE.2025-04-16T18-13-26Z}
+    image: ${MC_IMAGE:-pgsty/mc:RELEASE.2026-12-07T07-00-00Z}
     container_name: neira-minio-init
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 ${MINIO_ACCESS_KEY:-neira_minio_access} ${MINIO_SECRET_KEY:-neira_minio_secret_key};
-      mc mb --ignore-existing local/neira-raw;
-      mc mb --ignore-existing local/neira-media;
-      mc mb --ignore-existing local/neira-assets;
-      mc anonymous set none local/neira-raw;
-      mc anonymous set none local/neira-media;
-      mc anonymous set none local/neira-assets;
-      mc ilm rule ls local/neira-raw 2>/dev/null | grep -q '7d' || mc ilm rule add --expire-days 7 local/neira-raw || true;
-      echo 'MinIO private buckets initialized successfully (gateway proxy only).';
-      "
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-neira_minio_access}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-neira_minio_secret_key}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ACCESS_KEY" "$$MINIO_SECRET_KEY"
+        mc mb --ignore-existing local/neira-raw
+        mc mb --ignore-existing local/neira-media
+        mc mb --ignore-existing local/neira-assets
+        mc anonymous set none local/neira-raw
+        mc anonymous set none local/neira-media
+        mc anonymous set none local/neira-assets
+        case "$$(mc ilm rule ls --json local/neira-raw 2>/dev/null || true)" in
+          *\"Days\":7*) ;;
+          *) mc ilm rule add --expire-days 7 local/neira-raw || true ;;
+        esac
+        echo "MinIO private buckets initialized successfully (gateway proxy only)."
     networks:
       - neira-net
 
@@ -147,6 +155,7 @@ services:
       - "${NGINX_HTTP_PORT:-8080}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../logs:/var/log/nginx
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/health || exit 1"]
       interval: 10s
@@ -207,6 +216,9 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
       CORE_SOCIAL_PORT: 3001
       SOCIAL_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_social
       REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
@@ -227,6 +239,8 @@ services:
       MEDIA_PROXY_SIGNING_SECRET: ${MEDIA_PROXY_SIGNING_SECRET:-dev_neira_media_proxy_secret_replace_in_production_32chars}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev_neira_access_secret_replace_in_production_32chars}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+    volumes:
+      - ../../logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -252,6 +266,9 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
       ADMIN_RBAC_PORT: 3002
       ADMIN_DATABASE_URL: postgresql://${POSTGRES_USER:-neira}:${POSTGRES_PASSWORD:-neira_dev_password}@postgres:5432/neira_admin
       REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
@@ -259,6 +276,8 @@ services:
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-dev_neira_admin_secret_replace_in_production_32chars}
       MINIO_PUBLIC_MEDIA_BASE_URL: ${MINIO_PUBLIC_MEDIA_BASE_URL:-http://localhost:8080/media}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+    volumes:
+      - ../../logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy
@@ -282,6 +301,9 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
       GATEWAY_PORT: 3000
       REDIS_URL: redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379
       CORE_SOCIAL_URL: http://core-social:3001
@@ -304,6 +326,8 @@ services:
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
       METRICS_SCRAPE_TOKEN: ${METRICS_SCRAPE_TOKEN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:4000}
+    volumes:
+      - ../../logs:/app/logs
     depends_on:
       redis:
         condition: service_healthy
@@ -328,6 +352,9 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-neira}:${RABBITMQ_PASSWORD:-neira_dev_password}@rabbitmq:5672
       MINIO_ENDPOINT: minio
       MINIO_PORT: 9000
@@ -338,6 +365,8 @@ services:
       MEDIA_SCRATCH_DIR: /tmp/neira-media-scratch
       FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
       FFMPEG_PRESET: ${FFMPEG_PRESET:-veryfast}
+    volumes:
+      - ../../logs:/app/logs
     tmpfs:
       - /tmp/neira-media-scratch:size=2G,uid=1000,gid=1000
     mem_limit: 2g
@@ -359,12 +388,16 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
       WHATSAPP_SERVICE_PORT: 3003
       WA_SESSIONS_DIR: /data/wa-sessions
       WA_DEFAULT_SESSION_ID: ${WA_DEFAULT_SESSION_ID:-neira-otp-primary}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
     volumes:
       - neira_wa_sessions:/data/wa-sessions
+      - ../../logs:/app/logs
     ports:
       - "127.0.0.1:${WHATSAPP_SERVICE_PORT:-3003}:3003"
     networks:
@@ -379,6 +412,9 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: ${ADMIN_WEB_NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_DIR: /app/logs
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
       PORT: 4000
       PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Neira Ops}
       INTERNAL_API_GATEWAY_URL: http://gateway:3000
@@ -387,6 +423,8 @@ services:
       PROTOCOL_HEADER: x-forwarded-proto
       HOST_HEADER: x-forwarded-host
       ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-false}
+    volumes:
+      - ../../logs:/app/logs
     depends_on:
       gateway:
         condition: service_healthy

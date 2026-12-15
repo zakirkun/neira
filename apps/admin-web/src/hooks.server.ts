@@ -1,4 +1,4 @@
-import { redirect, type Handle } from '@sveltejs/kit';
+import { redirect, type Handle, type HandleServerError } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import {
   DEFAULT_SEED_MENUS,
@@ -8,6 +8,7 @@ import {
   type MenuNode,
 } from '@neira/contracts';
 import { ADMIN_SESSION_COOKIE, AdminGatewayError, adminGatewayRequest } from '$lib/server/admin-api';
+import { adminLogger } from '$lib/server/logger';
 
 function buildDevPreviewAccess(): AdminAccessContext {
   const seedNodes: MenuNode[] = DEFAULT_SEED_MENUS.map((item, idx) => ({
@@ -67,5 +68,36 @@ export const handle: Handle = async ({ event, resolve }) => {
     redirect(303, `/login?next=${next}`);
   }
 
-  return resolve(event);
+  const startMs = Date.now();
+  const response = await resolve(event);
+  const durationMs = Date.now() - startMs;
+
+  if (!pathname.startsWith('/_app/') && !pathname.startsWith('/favicon')) {
+    const meta = {
+      method: event.request.method,
+      path: pathname,
+      statusCode: response.status,
+      durationMs,
+      adminId: event.locals.access?.admin.id,
+    };
+    if (response.status >= 500) {
+      adminLogger.error('Admin web request failed', meta);
+    } else if (response.status >= 400) {
+      adminLogger.warn('Admin web request rejected', meta);
+    } else {
+      adminLogger.info('Admin web request completed', meta);
+    }
+  }
+
+  return response;
+};
+
+export const handleError: HandleServerError = ({ error, event, status, message }) => {
+  adminLogger.error('Unhandled admin-web server error', {
+    method: event.request.method,
+    path: event.url.pathname,
+    statusCode: status,
+    err: error,
+  });
+  return { message };
 };

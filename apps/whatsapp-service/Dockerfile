@@ -23,7 +23,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV WA_SESSIONS_DIR=/data/wa-sessions
 
-RUN mkdir -p /data/wa-sessions && chown -R node:node /data/wa-sessions
+RUN mkdir -p /data/wa-sessions /app/logs && chown -R node:node /data/wa-sessions /app/logs
 
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/packages/contracts ./packages/contracts
