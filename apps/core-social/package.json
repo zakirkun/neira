@@ -24,7 +24,7 @@
     "@nestjs/platform-express": "^11.0.0",
     "@node-rs/argon2": "^2.0.2",
     "amqplib": "^0.10.5",
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.2",
     "ioredis": "^5.5.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.3",
